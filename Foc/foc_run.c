@@ -8,16 +8,42 @@
 	* @param  *MotorControl: MotorControl struct pointer
 	* @param  *Encoder: encoder struct pointer
 	* @param  *Fluxobserver: flux observer struct pointer
+	* @param  *HFI: high frequency injection struct pointer
  **/
-void Task_Current_Mode(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, Encoder_TypeDef *Encoder, Fluxobserver_TypeDef *Fluxobserver)
+void Task_Current_Mode(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, Encoder_TypeDef *Encoder, Fluxobserver_TypeDef *Fluxobserver, HFI_TypeDef *HFI)
 {
+	float duty;
 	float theta_elec;
 	float vel_elec;
 
+	duty = fast_abs(FOC->duty);
+	FOC->mod_hfi_uinj = 0.0f;
+	
 	if(MotorControl->isUseSensorless == true)
 	{
-		theta_elec = Observer_GetElePhase(Fluxobserver);
-		vel_elec = 0.0f;
+		/*HFI*/
+//		if(duty < 0.2f)
+//		{
+//			/*generate inject voltage*/
+//			FOC->mod_hfi_uinj = HFI->inj_sign * 0.1f * 1.5f;
+//			theta_elec = HFI_GetElePhase(HFI);
+//		}
+		/*HFI+Flux observer*/
+//		else if(duty >= 0.1f && duty < 0.2f)
+//		{
+//			/*generate inject voltage*/
+//			FOC->mod_hfi_uinj = HFI->inj_sign * 0.1f * 1.5f;
+//			HFI->inj_sign = HFI->inj_sign * (-1.0f);
+//			theta_elec = (0.2f - duty) * 10.0f * HFI_GetElePhase(HFI) +
+//						 (duty - 0.1f) * 10.0f * Observer_GetElePhase(Fluxobserver);
+//		}
+		/*Flux observer*/
+//		else
+//		{
+			theta_elec = Observer_GetElePhase(Fluxobserver);
+//		}
+		
+		HFI->inj_sign = HFI->inj_sign * (-1.0f);
 	}
 	else
 	{

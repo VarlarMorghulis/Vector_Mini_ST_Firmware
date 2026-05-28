@@ -5,6 +5,7 @@
 #include "utils.h"
 #include "ring_buffer.h"
 #include "foc_algorithm.h"
+#include "foc_sensorless.h"
 #include "foc_param.h"
 #include "foc_errhandle.h"
 #include "encoder.h"
@@ -17,6 +18,8 @@ extern MotorControl_TypeDef MotorControl;
 extern ModeNow_TypeDef ModeLast;
 extern Encoder_TypeDef OnBoard_Encoder,External_Encoder;
 extern FOC_TypeDef FOC;
+extern Fluxobserver_TypeDef Fluxobserver;
+extern HFI_TypeDef HFI;
 extern CANMsg_TypeDef CANMsg;
 extern InterfaceParam_TypeDef InterfaceParam;
 extern Cyclic_TypeDef Cyclic;
@@ -1102,16 +1105,19 @@ static float print_get_value(VarInfo *var)
  **/
 void USB_PrintProfile(void)
 {
-	if(!USBMsg.print_en)
-		return;
+//	if(!USBMsg.print_en)
+//		return;
 	
 	USBMsg.en_channel_num = 5;
 
-	for(int i = 0; i < USBMsg.en_channel_num; i++)
-	{
-		float var_temp = print_get_value(&USBMsg.p_var[i]);
-		USBMsg.print_array[i] = FloatToIntBit(var_temp);
-	}
+//	for(int i = 0; i < USBMsg.en_channel_num; i++)
+//	{
+//		float var_temp = print_get_value(&USBMsg.p_var[i]);
+//		USBMsg.print_array[i] = FloatToIntBit(var_temp);
+//	}
+	USBMsg.print_array[0] = FloatToIntBit(HFI.theta_e);
+	USBMsg.print_array[1] = FloatToIntBit(Fluxobserver.theta_e);
+	USBMsg.print_array[2] = FloatToIntBit(External_Encoder.theta_elec);
 	
 	USBMsg.print_array[USBMsg.en_channel_num] = 0x7F800000;
 	CDC_Transmit_FS((uint8_t *)&USBMsg.print_array, 4 * (USBMsg.en_channel_num + 1));

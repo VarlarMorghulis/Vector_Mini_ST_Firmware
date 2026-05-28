@@ -305,6 +305,8 @@ void FOC_Current(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, float pha
 	FOC->mod_d  = V_to_mod * (FOC->Vd_int + Ierr_d * MotorControl->id_Kp);
 	FOC->mod_q  = V_to_mod * (FOC->Vq_int + Ierr_q * MotorControl->iq_Kp);
 	
+	FOC->mod_d += FOC->mod_hfi_uinj;
+	
 	/*over modulation and integral saturation handleing*/
     float mod_scalefactor = 0.95f * SQRT_3_BY_2 / fast_sqrt(FOC->mod_d * FOC->mod_d + FOC->mod_q * FOC->mod_q);
 	FOC->duty = sign_hard(FOC->mod_q) / mod_scalefactor;

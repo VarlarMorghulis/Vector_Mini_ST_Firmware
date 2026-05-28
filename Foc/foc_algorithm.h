@@ -24,6 +24,8 @@ typedef struct
 	/*duty cycle of abc*/
 	float dtc_a,dtc_b,dtc_c;
 	int32_t sector;
+	/*HFI inject voltage */
+	float mod_hfi_uinj;
 	/*temprature of power board*/
 	float temp;
 }FOC_TypeDef;

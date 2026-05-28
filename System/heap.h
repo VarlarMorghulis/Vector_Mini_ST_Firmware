@@ -19,7 +19,7 @@
 
 #include "main.h"
 
-#define TOTAL_HEAP_SIZE ((size_t) (1024 * 16)) // byte
+#define TOTAL_HEAP_SIZE ((size_t) (1024 * 12)) // byte
 
 void  *HEAP_malloc(size_t xWantedSize);
 void   HEAP_free(void *pv);

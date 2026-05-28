@@ -65,6 +65,118 @@ void Fluxobserver_Update(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, F
 	UTILS_LP_FAST(Fluxobserver->omega_e, delta_theta / Current_Ts, 0.1f);
 }
 
+void HFI_ParamInit(HFI_TypeDef *HFI)
+{
+	HFI->inj_sign = 1.0f;
+	HFI->pll_kp = 5000.0f;
+	HFI->pll_ki = 10000.0f;
+}
+
+static void HFI_NSPolarity_Check(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, HFI_TypeDef *HFI)
+{
+	static uint16_t check_count;
+	static float id_sum1,id_sum2;
+	
+	if(HFI->init == false)
+		return;
+	
+	check_count++;
+	
+	HFI->id = FOC->Id;
+	
+	HFI->id_h = (HFI->id - 2.0f * HFI->id_x1 + HFI->id_x2) * 0.25f;
+	
+	HFI->id_x2 = HFI->id_x1;
+	HFI->id_x1 = HFI->id;
+	
+	MotorControl->iqRef = 0.0f;
+	
+	/*no current injection*/
+	if(check_count < 400)
+	{
+		MotorControl->idRef = 0.0f;
+	}
+	/*positive d axis current injection*/
+	else if(check_count < 600)
+	{
+		MotorControl->idRef = 2.0f;
+	}
+	/*positive d axis current injection and sample*/
+	else if(check_count < 610)
+	{
+		MotorControl->idRef = 2.0f;
+		id_sum1 += fast_abs(HFI->id_h);
+	}
+	/*no current injection*/
+	else if(check_count < 810)
+	{
+		MotorControl->idRef = 0.0f;
+	}
+	/*negative d axis current injection*/
+	else if(check_count < 1010)
+	{
+		MotorControl->idRef = -2.0f;
+	}
+	/*negative d axis current injection and sample*/
+	else if(check_count < 1020)
+	{
+		MotorControl->idRef = -2.0f;
+		id_sum2 += fast_abs(HFI->id_h);
+	}
+	else
+	{
+		MotorControl->idRef = 0.0f;
+		
+		if(id_sum2 > id_sum1)
+			HFI->theta_e += _PI;
+		
+		HFI->theta_e = normalizeAngle(HFI->theta_e);
+		
+		check_count = 0;
+		id_sum1 = 0.0f;
+		id_sum2 = 0.0f;
+		HFI->init = false;
+	}
+}
+
+void HFI_Update(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, HFI_TypeDef *HFI)
+{
+	float Ialpha,Ibeta;
+	float pll_input;
+	
+	HFI_NSPolarity_Check(FOC, MotorControl, HFI);
+	
+	HFI->ialpha = FOC->Ialpha;
+	HFI->ibeta  = FOC->Ibeta;
+	
+	HFI->ialpha_h = (HFI->ialpha - 2.0f * HFI->ialpha_x1 + HFI->ialpha_x2) * 0.25f;
+	HFI->ibeta_h  = (HFI->ibeta - 2.0f * HFI->ibeta_x1 + HFI->ibeta_x2) * 0.25f;
+
+	Ialpha = (HFI->ialpha_h - HFI->ialpha_h_x1) * HFI->inj_sign;
+	Ibeta  = (HFI->ibeta_h - HFI->ibeta_h_x1) * HFI->inj_sign;
+	
+	/*iteration*/
+	HFI->ialpha_x2 = HFI->ialpha_x1;
+	HFI->ibeta_x2  = HFI->ibeta_x1;
+	HFI->ialpha_x1 = HFI->ialpha;
+	HFI->ibeta_x1  = HFI->ibeta;
+	HFI->ialpha_h_x1 = HFI->ialpha_h;
+	HFI->ibeta_h_x1  = HFI->ibeta_h;
+	
+	pll_input = Ialpha * fast_sin(HFI->theta_e) - Ibeta * fast_cos(HFI->theta_e);
+	
+	HFI->kp_output = pll_input * HFI->pll_kp;
+	HFI->ki_output += pll_input * HFI->pll_ki * Current_Ts;
+	
+	/*omega calculation*/
+	////
+	
+	HFI->pll_output += (HFI->kp_output + HFI->ki_output) * Current_Ts;
+	
+	HFI->theta_e = normalizeAngle(HFI->pll_output);
+	
+}
+
 /**
 	* @brief  Get observer electrical phase
 	* @param  *Fluxobserver: flux observer struct pointer
@@ -83,4 +195,9 @@ float Observer_GetElePhase(Fluxobserver_TypeDef *Fluxobserver)
 float Observer_GetEleVel(Fluxobserver_TypeDef *Fluxobserver)
 {
 	return Fluxobserver->omega_e;
+}
+
+float HFI_GetElePhase(HFI_TypeDef *HFI)
+{
+	return HFI->theta_e;
 }

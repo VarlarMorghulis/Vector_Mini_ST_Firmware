@@ -9,7 +9,7 @@
 
 #define OFFSET_LUT_NUM   		128U
 
-#define MAX_MOTOR_POLE_PAIRS 	20U
+#define MAX_MOTOR_POLE_PAIRS 	21U
 #define SAMPLES_PER_PPAIR    	128U
 
 #define COGGING_MAP_NUM		 	5000U
