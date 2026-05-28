@@ -245,12 +245,6 @@ void Set_C_Duty(float duty)
  **/
 void FOC_Voltage(FOC_TypeDef *FOC, float Vd_set, float Vq_set, float phase)
 {
-	/*clarke transform*/
-	Clarke_Transform(FOC->Ia, FOC->Ib, FOC->Ic, &FOC->Ialpha, &FOC->Ibeta);
-	
-	/*park transform*/
-	Park_Transform(FOC->Ialpha, FOC->Ibeta, phase, &FOC->Id, &FOC->Iq);
-	
 	/*low pass filter for Id Iq*/
     UTILS_LP_FAST(FOC->Id_filt, FOC->Id, 0.01f);
     UTILS_LP_FAST(FOC->Iq_filt, FOC->Iq, 0.01f);
@@ -290,12 +284,6 @@ void FOC_Voltage(FOC_TypeDef *FOC, float Vd_set, float Vq_set, float phase)
  **/
 void FOC_Current(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, float phase, float phase_vel)
 {
-	/*clarke transform*/
-	Clarke_Transform(FOC->Ia, FOC->Ib, FOC->Ic, &FOC->Ialpha, &FOC->Ibeta);
-	
-	/*park transform*/
-	Park_Transform(FOC->Ialpha, FOC->Ibeta, phase, &FOC->Id, &FOC->Iq);
-	
 	/*voltage normalize*/
 	float V_to_mod = 1.5f / FOC->Vbus_filt;
 	

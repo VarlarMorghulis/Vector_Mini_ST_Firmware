@@ -3,6 +3,7 @@
 #include "common_inc.h"
 
 MotorControl_TypeDef MotorControl;
+FOC_TypeDef FOC;
 PID_TypeDef PID_Speed;
 Encoder_TypeDef OnBoard_Encoder,External_Encoder;
 Fluxobserver_TypeDef Fluxobserver;
@@ -11,7 +12,6 @@ HFI_TypeDef HFI;
 ModeNow_TypeDef  ModeLast  = Motor_Disable;
 ErrorNow_TypeDef ErrorLast = No_Error;
 
-FOC_TypeDef FOC;
 
 /**
 	* @brief  Initialize motor control parameters
@@ -42,23 +42,32 @@ void FOC20kHzIRQHandler(void)
 	
 	Current_Cal(&FOC, &MotorControl);
 	
+	/*clarke transform*/
+	Clarke_Transform(FOC.Ia, FOC.Ib, FOC.Ic, &FOC.Ialpha, &FOC.Ibeta);
+	
+	/*park transform*/
+	Park_Transform(FOC.Ialpha, FOC.Ibeta, FOC.theta_e, &FOC.Id, &FOC.Iq);
+	
 	Temperature_Update(&FOC);
 	
-	if(MotorControl.isUseSensorless == true)
-	{
-		
-		
-	}
-	else
-	{
-		
-		Encoder_Update(&MotorControl, &OnBoard_Encoder);	
-	}
-
 	Fluxobserver_Update(&FOC, &MotorControl, &Fluxobserver);
 	HFI_Update(&FOC, &MotorControl, &HFI);
 	Encoder_Update(&MotorControl, &External_Encoder);
 	
+	if(MotorControl.isUseSensorless == true)
+	{
+		FOC.theta_e = Observer_GetElePhase(&Fluxobserver);
+		FOC.vel_e = Observer_GetEleVel(&Fluxobserver);
+		FOC.vel_m = Observer_GetEleVel(&Fluxobserver) / (float)MotorControl.motor_pole_pairs;
+	}
+	else
+	{
+		Encoder_Update(&MotorControl, &OnBoard_Encoder);
+		FOC.theta_e = Encoder_GetElePhase(&External_Encoder);
+		FOC.vel_e = Encoder_GetEleVel(&External_Encoder);
+		FOC.vel_m = Encoder_GetMecVel(&External_Encoder);
+	}
+
 	switch(MotorControl.ModeNow)
 	{
 		case Motor_Disable:

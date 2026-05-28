@@ -9,7 +9,7 @@
  **/
 void Fluxobserver_ParamInit(Fluxobserver_TypeDef *Fluxobserver)
 {
-	Fluxobserver->gamma = 1000000000.0f;
+	Fluxobserver->gamma = 100000000.0f;
 }
 
 /**
@@ -53,7 +53,7 @@ void Fluxobserver_Update(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, F
 	/*calculate angle with atan*/
 	Fluxobserver->theta_e = fast_atan2(Fluxobserver->sin,Fluxobserver->cos) + _PI;
 	
-	delta_theta = Fluxobserver->theta_e - Fluxobserver->theta_last;
+	delta_theta = Fluxobserver->theta_last - Fluxobserver->theta_e;
 	
 	Fluxobserver->theta_last = Fluxobserver->theta_e;
 	
@@ -62,7 +62,7 @@ void Fluxobserver_Update(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, F
 	else if(delta_theta > 4.0f)
 		delta_theta -= _2PI;
 	
-	UTILS_LP_FAST(Fluxobserver->omega_e, delta_theta / Current_Ts, 0.1f);
+	UTILS_LP_FAST(Fluxobserver->omega_e, delta_theta / Current_Ts, 0.01f);
 }
 
 void HFI_ParamInit(HFI_TypeDef *HFI)

@@ -12,46 +12,7 @@
  **/
 void Task_Current_Mode(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, Encoder_TypeDef *Encoder, Fluxobserver_TypeDef *Fluxobserver, HFI_TypeDef *HFI)
 {
-	float duty;
-	float theta_elec;
-	float vel_elec;
-
-	duty = fast_abs(FOC->duty);
-	FOC->mod_hfi_uinj = 0.0f;
-	
-	if(MotorControl->isUseSensorless == true)
-	{
-		/*HFI*/
-//		if(duty < 0.2f)
-//		{
-//			/*generate inject voltage*/
-//			FOC->mod_hfi_uinj = HFI->inj_sign * 0.1f * 1.5f;
-//			theta_elec = HFI_GetElePhase(HFI);
-//		}
-		/*HFI+Flux observer*/
-//		else if(duty >= 0.1f && duty < 0.2f)
-//		{
-//			/*generate inject voltage*/
-//			FOC->mod_hfi_uinj = HFI->inj_sign * 0.1f * 1.5f;
-//			HFI->inj_sign = HFI->inj_sign * (-1.0f);
-//			theta_elec = (0.2f - duty) * 10.0f * HFI_GetElePhase(HFI) +
-//						 (duty - 0.1f) * 10.0f * Observer_GetElePhase(Fluxobserver);
-//		}
-		/*Flux observer*/
-//		else
-//		{
-			theta_elec = Observer_GetElePhase(Fluxobserver);
-//		}
-		
-		HFI->inj_sign = HFI->inj_sign * (-1.0f);
-	}
-	else
-	{
-		theta_elec = Encoder_GetElePhase(Encoder);
-		vel_elec = Encoder_GetEleVel(Encoder);		
-	}
-
-	FOC_Current(FOC, MotorControl, theta_elec, vel_elec);
+	FOC_Current(FOC, MotorControl, FOC->theta_e, FOC->vel_e);
 }
 
 /**
@@ -64,13 +25,6 @@ void Task_Current_Mode(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, Enc
 void Task_Speed_Mode(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, PID_TypeDef *PID, Encoder_TypeDef *Encoder)
 {
 	static int speedloop_count;
-	
-	float theta_elec;
-	float vel_elec,vel_mech;
-	
-	theta_elec = Encoder_GetElePhase(Encoder);
-	vel_elec = Encoder_GetEleVel(Encoder);
-	vel_mech = Encoder_GetMecVel(Encoder); 
 	
 	if(++speedloop_count >= 2)
 	{
@@ -101,7 +55,7 @@ void Task_Speed_Mode(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, PID_T
 		}
 		PID->Kp = MotorControl->speed_Kp;
 		PID->Ki = MotorControl->speed_Ki;
-		PID->fbk_value = vel_mech;
+		PID->fbk_value = FOC->vel_m;
 		PID->ref_value  = MotorControl->speedShadow;
 		
 		MotorControl->idRef = 0.0f;
@@ -110,7 +64,7 @@ void Task_Speed_Mode(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, PID_T
 		speedloop_count = 0;
 	}
 	
-	FOC_Current(FOC, MotorControl, theta_elec, vel_elec);
+	FOC_Current(FOC, MotorControl, FOC->theta_e, FOC->vel_e);
 }
 
 /**
