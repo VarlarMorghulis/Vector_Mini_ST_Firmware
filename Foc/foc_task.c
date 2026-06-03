@@ -50,15 +50,11 @@ void FOC20kHzIRQHandler(void)
 	
 	Temperature_Update(&FOC);
 	
-	Fluxobserver_Update(&FOC, &MotorControl, &Fluxobserver);
-	HFI_Update(&FOC, &MotorControl, &HFI);
 	Encoder_Update(&MotorControl, &External_Encoder);
 	
 	if(MotorControl.isUseSensorless == true)
 	{
-		FOC.theta_e = Observer_GetElePhase(&Fluxobserver);
-		FOC.vel_e = Observer_GetEleVel(&Fluxobserver);
-		FOC.vel_m = Observer_GetEleVel(&Fluxobserver) / (float)MotorControl.motor_pole_pairs;
+		Sensorless_StateChange(&FOC, &MotorControl, &Fluxobserver, &HFI);
 	}
 	else
 	{

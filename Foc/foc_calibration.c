@@ -1,6 +1,5 @@
 #include "foc_calibration.h"
 
-//#include <math.h>
 #include <stdbool.h>
 #include "utils.h"
 #include "foc_errhandle.h"
