@@ -38,6 +38,7 @@ typedef struct
 	float ialpha_x2,ibeta_x2;
 	float inj_sign;
 	float uinj;
+	float inject_scale;
 	float ialpha_h,ibeta_h;
 	float ialpha_h_x1,ibeta_h_x1;
 	float id;
