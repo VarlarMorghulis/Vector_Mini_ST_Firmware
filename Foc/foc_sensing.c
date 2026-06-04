@@ -49,7 +49,7 @@ void Vbus_Update(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl)
 		{
 			if(++undervoltage_count >= 10000)
 			{
-				Set_ErrorNow(Under_Voltage);
+				//Set_ErrorNow(Under_Voltage);
 				undervoltage_count = 0;
 			}
 		}

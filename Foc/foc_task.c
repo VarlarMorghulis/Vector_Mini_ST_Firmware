@@ -1,7 +1,6 @@
 #include "foc_task.h"
 
 #include "common_inc.h"
-#include "dwt.h"
 
 MotorControl_TypeDef MotorControl;
 FOC_TypeDef FOC;
@@ -9,6 +8,8 @@ PID_TypeDef PID_Speed;
 Encoder_TypeDef OnBoard_Encoder,External_Encoder;
 Fluxobserver_TypeDef Fluxobserver;
 HFI_TypeDef HFI;
+
+extern osThreadId FlashHandle;
 
 ModeNow_TypeDef  ModeLast  = Motor_Disable;
 ErrorNow_TypeDef ErrorLast = No_Error;
@@ -91,6 +92,11 @@ void FOC20kHzIRQHandler(void)
 		
 		case Default_Param:
 			Param_Return_Default();
+		
+		case Save_Param:
+			Set_ModeNow(Motor_Disable);
+			xTaskResumeFromISR(FlashHandle);
+		break;
 		
 		case Clear_Error:
 			Set_ErrorNow(No_Error);

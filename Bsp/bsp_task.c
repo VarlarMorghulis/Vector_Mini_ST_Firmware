@@ -68,3 +68,15 @@ void BSP1kHzIRQHandler(void)
 	
 	CAN_DisConnect_Handle();
 }
+
+void Task_Board_Init(void)
+{
+	Board_Init();
+}
+
+void Task_Flash_SaveParam(void)
+{
+	taskENTER_CRITICAL();
+	flash_write_param();
+	taskEXIT_CRITICAL();
+}

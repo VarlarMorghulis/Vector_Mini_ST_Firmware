@@ -1,7 +1,6 @@
 #include "interface_can.h"
 
 #include "fdcan.h"
-#include "delay.h"
 #include "utils.h"
 #include "foc_algorithm.h"
 #include "foc_param.h"

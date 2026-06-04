@@ -5,4 +5,7 @@
 
 void BSP1kHzIRQHandler(void);
 
+void Task_Board_Init(void);
+void Task_Flash_SaveParam(void);
+
 #endif

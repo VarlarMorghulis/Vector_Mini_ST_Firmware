@@ -17,10 +17,15 @@
 #include "dma.h"
 #include "spi.h"
 #include "tim.h"
+#include "usb_device.h"
 #include "usbd_cdc_if.h"
 
+/*FreeRTOS*/
+#include "cmsis_os.h"
+#include "FreeRTOS.h"
+#include "queue.h"
+
 /*Bsp*/
-#include "delay.h"
 #include "dwt.h"
 #include "led.h"
 #include "encoder.h"
@@ -48,7 +53,6 @@
 
 /*System*/
 #include "utils.h"
-#include "heap.h"
 #include "board_config.h"
 #include "data_type.h"
 

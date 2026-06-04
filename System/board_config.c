@@ -6,16 +6,15 @@
 void Board_Init(void)
 {
 	/*read parameters from flash*/
+	taskENTER_CRITICAL();
 	flash_read_param();
+	taskEXIT_CRITICAL();
 	
 	/*motor control related parameters initialize*/
 	MotorControl_Init();
 	
 	/*data watchpoint and trace init*/
 	DWT_Init();
-	
-	/*delay function init*/
-	delay_init(170);
 	
 	/*ADC inner calibration*/
 	HAL_ADCEx_Calibration_Start(&hadc1,ADC_SINGLE_ENDED);

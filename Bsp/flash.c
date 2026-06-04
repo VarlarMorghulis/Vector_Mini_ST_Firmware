@@ -1,112 +1,116 @@
 #include "flash.h"
 
+#include <stdbool.h>
 #include <string.h>
-#include "utils.h"
-#include "foc_calibration.h"
+#include "FreeRTOS.h"
 #include "foc_param.h"
-#include "heap.h"
 
-#define PARAM_NUM 	sizeof(InterfaceParam_TypeDef) / sizeof(float) 
+#define FLASH_PROGRAM_UNIT_SIZE  8U
+#define FLASH_PARAM_START_ADDR   ADDR_FLASH_PAGE_56
+#define FLASH_FILL_VALUE         0xFFU
 
-int num;
-
-extern MotorControl_TypeDef MotorControl;
 extern InterfaceParam_TypeDef InterfaceParam;
 
-uint32_t p_param[PARAM_NUM];
-
-float* struct_ptr = (float *)(&InterfaceParam);
+static uint32_t flash_get_page(uint32_t addr);
+static uint32_t flash_align_up(uint32_t size, uint32_t align);
+static uint32_t flash_get_page_count(uint32_t addr, uint32_t size);
+static bool flash_erase_by_size(uint32_t addr, uint32_t size);
+static bool flash_write_data(uint32_t addr, const void *data, uint32_t size);
+static void flash_read_data(uint32_t addr, void *data, uint32_t size);
 
 /**
 	* @brief  Get flash page number from address
 	* @param  addr: flash address
 	* @retval flash page number
  **/
-static uint32_t get_page(uint32_t addr)
+static uint32_t flash_get_page(uint32_t addr)
 {
-	return (addr / FLASH_BASE) / FLASH_PAGE_SIZE;
+	return (addr - FLASH_BASE) / FLASH_PAGE_SIZE;
 }
 
 /**
-	* @brief  Erase one flash page
-	* @param  page: page number to erase
-	* @retval erase result, true if success
+	* @brief  Align size up to specified boundary
+	* @param  size: original byte size
+	* @param  align: alignment boundary
+	* @retval aligned byte size
  **/
-bool flash_erase_page(uint8_t page)
+static uint32_t flash_align_up(uint32_t size, uint32_t align)
 {
-	uint32_t page_error = 0;
-	
-	FLASH_EraseInitTypeDef EraseInit;
-	
-	HAL_FLASH_Unlock();
-	__HAL_FLASH_CLEAR_FLAG(FLASH_FLAG_OPTVERR);
-	
-	/*fill EraseInit structure*/
-	EraseInit.Banks		  = FLASH_BANK_1;
-	EraseInit.TypeErase   = FLASH_TYPEERASE_PAGES;
-	EraseInit.Page        = page;
-	EraseInit.NbPages     = 1;
-	
-	if(HAL_FLASHEx_Erase(&EraseInit, &page_error) != HAL_OK) 
-		return 0;
-	
-	HAL_FLASH_Lock();
-	
-	return 1;
+	return (size + align - 1U) / align * align;
 }
 
 /**
-	* @brief  Erase flash pages between start and end addresses
-	* @param  start_addr: start flash address
-	* @param  end_addr: end flash address
+	* @brief  Get required flash page count from address and data size
+	* @param  addr: start flash address
+	* @param  size: data size in bytes
+	* @retval flash page count
+ **/
+static uint32_t flash_get_page_count(uint32_t addr, uint32_t size)
+{
+	uint32_t offset_in_page = (addr - FLASH_BASE) % FLASH_PAGE_SIZE;
+	
+	return (offset_in_page + size + FLASH_PAGE_SIZE - 1U) / FLASH_PAGE_SIZE;
+}
+
+/**
+	* @brief  Erase flash pages covered by data size
+	* @param  addr: start flash address
+	* @param  size: data size in bytes
 	* @retval erase result, true if success
  **/
-bool flash_erase_pages(uint32_t start_addr, uint32_t end_addr)
+static bool flash_erase_by_size(uint32_t addr, uint32_t size)
 {
 	uint32_t page_error = 0;
-	
-	FLASH_EraseInitTypeDef EraseInit;
-	
+	FLASH_EraseInitTypeDef EraseInit = {0};
+	HAL_StatusTypeDef status;
+
 	HAL_FLASH_Unlock();
 	__HAL_FLASH_CLEAR_FLAG(FLASH_FLAG_OPTVERR);
 	
-	uint32_t FirstPage = get_page(start_addr);
-	uint32_t NbofPages = get_page(end_addr) - FirstPage + 1;
-	
-	/*fill EraseInit structure*/
+	EraseInit.Banks     = FLASH_BANK_1;
 	EraseInit.TypeErase = FLASH_TYPEERASE_PAGES;
-	EraseInit.Page 		= FirstPage;
-	EraseInit.NbPages	= NbofPages;
+	EraseInit.Page      = flash_get_page(addr);
+	EraseInit.NbPages   = flash_get_page_count(addr, size);
 	
-	if(HAL_FLASHEx_Erase(&EraseInit, &page_error) != HAL_OK)
-		return 0;
-	
+	status = HAL_FLASHEx_Erase(&EraseInit, &page_error);
 	HAL_FLASH_Lock();
 	
-	return 1;
+	return status == HAL_OK;
 }
 
 /**
 	* @brief  Write data to flash
 	* @param  addr: flash address
-	* @param  *data: data buffer pointer
-	* @param  size: double-word count to write
+	* @param  *data: aligned data buffer pointer
+	* @param  size: byte count to write
+	* @retval write result, true if success
  **/
-void flash_write_data(uint32_t addr, void *data, uint32_t size)
+static bool flash_write_data(uint32_t addr, const void *data, uint32_t size)
 {
-	uint64_t *buffer = (uint64_t *)data;
+	const uint8_t *buffer = (const uint8_t *)data;
 	uint32_t temp_addr = addr;
+	uint32_t double_word_count = size / FLASH_PROGRAM_UNIT_SIZE;
+	HAL_StatusTypeDef status = HAL_OK;
 	
 	HAL_FLASH_Unlock();
 	
-	for(uint32_t i = 0; i < size; i++)
+	for(uint32_t i = 0; i < double_word_count; i++)
 	{
+		uint64_t double_word;
+
+		memcpy(&double_word, &buffer[i * FLASH_PROGRAM_UNIT_SIZE], FLASH_PROGRAM_UNIT_SIZE);
+
 		/*64 bits once operation*/
-		HAL_FLASH_Program(FLASH_TYPEPROGRAM_DOUBLEWORD, temp_addr + i * 8, *buffer);
-		buffer++;
+		status = HAL_FLASH_Program(FLASH_TYPEPROGRAM_DOUBLEWORD, temp_addr + i * FLASH_PROGRAM_UNIT_SIZE, double_word);
+		if(status != HAL_OK)
+		{
+			break;
+		}
 	}
-	
-	HAL_FLASH_Lock();	
+
+	HAL_FLASH_Lock();
+
+	return status == HAL_OK;
 }
 
 /**
@@ -115,9 +119,9 @@ void flash_write_data(uint32_t addr, void *data, uint32_t size)
 	* @param  *data: data buffer pointer
 	* @param  size: byte count to read
  **/
-void flash_read_data(uint32_t addr ,uint32_t *data, uint32_t size)
+static void flash_read_data(uint32_t addr, void *data, uint32_t size)
 {
-	memcpy(data, (uint32_t *)addr, size);
+	memcpy(data, (const void *)addr, size);
 }
 
 /**
@@ -125,32 +129,27 @@ void flash_read_data(uint32_t addr ,uint32_t *data, uint32_t size)
  **/
 void flash_write_param(void)
 {
-	uint32_t flash_addr = ADDR_FLASH_PAGE_54;
-	uint8_t flash_page = 54;
-	
+	uint32_t param_size = sizeof(InterfaceParam_TypeDef);
+	uint32_t write_size = flash_align_up(param_size, FLASH_PROGRAM_UNIT_SIZE);
+	uint8_t *param_buffer = pvPortMalloc(write_size);
+
+	if(param_buffer == NULL)
+	{
+		return;
+	}
+
 	Param_Upload();
-	
-//	if(p_param == NULL) 
-//		p_param = HEAP_malloc(PARAM_NUM * sizeof(int));
-	
-	num = PARAM_NUM;
-	
-	memcpy(p_param, struct_ptr, (PARAM_NUM - 1) * sizeof(uint32_t));
-	
-	p_param[PARAM_NUM - 1] = (uint32_t)MAGIC_WORD;
-	
-	//flash_erase_pages(flash_addr, flash_addr + PARAM_NUM * 8);
-	
-	flash_erase_page(flash_page);
-	flash_erase_page(flash_page + 1);
-	flash_erase_page(flash_page + 2);
-	flash_write_data(flash_addr, (uint64_t *)p_param, PARAM_NUM);
-	
-//	if(p_param != NULL)
-//	{
-//		HEAP_free(p_param);
-//		p_param = NULL;
-//	}
+	InterfaceParam.magic_word = MAGIC_WORD;
+
+	memset(param_buffer, FLASH_FILL_VALUE, write_size);
+	memcpy(param_buffer, &InterfaceParam, param_size);
+
+	if(flash_erase_by_size(FLASH_PARAM_START_ADDR, write_size) == true)
+	{
+		flash_write_data(FLASH_PARAM_START_ADDR, param_buffer, write_size);
+	}
+
+	vPortFree(param_buffer);
 }
 
 /**
@@ -158,27 +157,18 @@ void flash_write_param(void)
  **/
 void flash_read_param(void)
 {
-	uint32_t flash_addr = ADDR_FLASH_PAGE_54;
-	
-	//flash_read_data(flash_addr, (uint32_t *)param_read, PARAM_NUM * 8);
+	uint32_t param_size = sizeof(InterfaceParam_TypeDef);
+	uint8_t *param_buffer = pvPortMalloc(param_size);
 
-//	if(p_param == NULL) 
-//		p_param = HEAP_malloc(PARAM_NUM * sizeof(int));
-	
-	memcpy(p_param, (uint32_t *)flash_addr, PARAM_NUM * sizeof(int));
-	
-	for(uint32_t i = 0; i < PARAM_NUM; i++)
+	if(param_buffer == NULL)
 	{
-		struct_ptr[i] = IntBitToFloat(p_param[i]);
+		Param_Return_Default();
+		return;
 	}
-	
-	InterfaceParam.magic_word = (uint32_t)p_param[PARAM_NUM - 1];
-	
-//	if(p_param != NULL)
-//	{
-//		HEAP_free(p_param);
-//		p_param = NULL;
-//	}
-	
+
+	flash_read_data(FLASH_PARAM_START_ADDR, param_buffer, param_size);
+	memcpy(&InterfaceParam, param_buffer, param_size);
 	Param_Download();
+
+	vPortFree(param_buffer);
 }
