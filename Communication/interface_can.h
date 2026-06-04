@@ -90,6 +90,12 @@ typedef enum
 
 typedef struct
 {
+	uint32_t can_id;
+	uint8_t can_data[4];
+}CANRx_Msg_TypeDef;
+
+typedef struct
+{
 	/*node ID*/
 	uint8_t node_id;
 	/*CAN baudrate (kbps)*/

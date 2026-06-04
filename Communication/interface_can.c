@@ -1,5 +1,9 @@
 #include "interface_can.h"
 
+#include <string.h>
+
+#include "cmsis_os.h"
+#include "queue.h"
 #include "fdcan.h"
 #include "utils.h"
 #include "foc_algorithm.h"
@@ -9,6 +13,7 @@
 
 CANMsg_TypeDef CANMsg;
 
+extern osMessageQId CANMsg_QueueHandle;
 extern MotorControl_TypeDef MotorControl;
 extern ModeNow_TypeDef ModeLast;
 extern FOC_TypeDef FOC;
@@ -478,39 +483,20 @@ void CAN_SendMessage_Update(CAN_PARAM_ID param_id, float data)
 void CANRxIRQHandler(void)
 {
 	FDCAN_RxHeaderTypeDef FDCAN_RxHeader;
-	uint8_t node_id;
-	uint8_t param_id;
-	uint32_t u32_data = 0;
+	CANRx_Msg_TypeDef rx_msg;
+	BaseType_t xHigherPriorityTaskWoken = pdFALSE;
+	uint8_t rx_data[8] = {0};
 	
-	HAL_FDCAN_GetRxMessage(&hfdcan1, FDCAN_RX_FIFO0, &FDCAN_RxHeader, CANMsg.rx_data_u8);
-	
-	/*high 3 bits*/
-	node_id  = FDCAN_RxHeader.Identifier >> 8;
-	/*low 8 bits*/
-	param_id = FDCAN_RxHeader.Identifier & 0x0FF;
-		
-	/*node id matches*/
-	if(node_id == CANMsg.node_id)
+	if(HAL_FDCAN_GetRxMessage(&hfdcan1, FDCAN_RX_FIFO0, &FDCAN_RxHeader, rx_data) != HAL_OK)
 	{
-		CANMsg.can_rx_en = true;
-		CANMsg.can_hb_count = 0;
-		
-		/*clear error if CAN receiver resumed*/
-		if(MotorControl.ErrorNow == CAN_DisConnect)
-			Set_ErrorNow(No_Error);
-		
-		u32_data |= CANMsg.rx_data_u8[0] << 24;
-		u32_data |= CANMsg.rx_data_u8[1] << 16;
-		u32_data |= CANMsg.rx_data_u8[2] << 8;
-		u32_data |= CANMsg.rx_data_u8[3];
-		
-		CANMsg.rx_param_id = (CAN_PARAM_ID)param_id;
-		CANMsg.rx_data     = IntBitToFloat(u32_data);
-		
-		CAN_ReceiveMessage_Update(CANMsg.rx_param_id, CANMsg.rx_data);
+		return;
 	}
+
+	rx_msg.can_id = FDCAN_RxHeader.Identifier;
+	memcpy(rx_msg.can_data, rx_data, sizeof(rx_msg.can_data));
 	
-	FDCAN_RxHeader.Identifier = 0;
+	xQueueSendFromISR(CANMsg_QueueHandle, &rx_msg, &xHigherPriorityTaskWoken);
+	portYIELD_FROM_ISR(xHigherPriorityTaskWoken);
 }
 
 /**
@@ -519,16 +505,50 @@ void CANRxIRQHandler(void)
  **/
 void CAN_SendMessage(void)
 {
-	if(CANMsg.can_tx_en == false)
-		return;
-	
 	FDCAN_TxHeaderTypeDef FDCAN_TxHeader;
-	uint32_t ID = CANMsg.node_id << 8 | CANMsg.tx_param_id;
-	
+	CANRx_Msg_TypeDef rx_msg;
+	uint8_t node_id;
+	uint8_t param_id;
+	uint32_t u32_data = 0;
 	uint8_t send_num = 0;
 	
+	xQueueReceive(CANMsg_QueueHandle, &rx_msg, portMAX_DELAY);
+
+	/*high 3 bits*/
+	node_id  = rx_msg.can_id >> 8;
+	/*low 8 bits*/
+	param_id = rx_msg.can_id & 0x0FF;
+
+	/*node id matches*/
+	if(node_id != CANMsg.node_id)
+	{
+		return;
+	}
+
+	CANMsg.can_rx_en = true;
+	CANMsg.can_hb_count = 0;
+
+	/*clear error if CAN receiver resumed*/
+	if(MotorControl.ErrorNow == CAN_DisConnect)
+		Set_ErrorNow(No_Error);
+
+	memcpy(CANMsg.rx_data_u8, rx_msg.can_data, sizeof(CANMsg.rx_data_u8));
+
+	u32_data |= ((uint32_t)CANMsg.rx_data_u8[0]) << 24;
+	u32_data |= ((uint32_t)CANMsg.rx_data_u8[1]) << 16;
+	u32_data |= ((uint32_t)CANMsg.rx_data_u8[2]) << 8;
+	u32_data |= (uint32_t)CANMsg.rx_data_u8[3];
+
+	CANMsg.rx_param_id = (CAN_PARAM_ID)param_id;
+	CANMsg.rx_data     = IntBitToFloat(u32_data);
+
+	CAN_ReceiveMessage_Update(CANMsg.rx_param_id, CANMsg.rx_data);
+
+	if(CANMsg.can_tx_en == false)
+		return;
+
 	FDCAN_TxHeader.IdType				 = FDCAN_STANDARD_ID;
-	FDCAN_TxHeader.Identifier			 = ID;
+	FDCAN_TxHeader.Identifier			 = CANMsg.node_id << 8 | CANMsg.tx_param_id;
 	FDCAN_TxHeader.FDFormat				 = FDCAN_FD_CAN;
 	FDCAN_TxHeader.DataLength			 = 4;
 	FDCAN_TxHeader.TxFrameType			 = FDCAN_DATA_FRAME;

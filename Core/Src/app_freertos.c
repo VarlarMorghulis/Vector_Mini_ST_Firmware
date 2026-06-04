@@ -53,6 +53,13 @@ osThreadId RGBHandle;
 osThreadId FlashHandle;
 osThreadId InitHandle;
 osThreadId Encoder_CalibHandle;
+osThreadId Encoder_ServiceHandle;
+osThreadId CAN_ServiceHandle;
+osThreadId CAN_MessageHandle;
+osThreadId USB_TxHandle;
+osMessageQId CANMsg_QueueHandle;
+osMessageQId USB_TxEvent_QueueHandle;
+osSemaphoreId USB_TxDone_SemaphoreHandle;
 
 /* Private function prototypes -----------------------------------------------*/
 /* USER CODE BEGIN FunctionPrototypes */
@@ -65,6 +72,10 @@ void Task_RGB(void const * argument);
 void Task_Flash(void const * argument);
 void Task_Init(void const * argument);
 void Task_Encoder_Calib(void const * argument);
+void Task_Encoder_Service(void const * argument);
+void Task_CAN_Service(void const * argument);
+void Task_CAN_Message(void const * argument);
+void Task_USB_Tx(void const * argument);
 
 void MX_FREERTOS_Init(void); /* (MISRA C 2004 rule 8.1) */
 
@@ -86,9 +97,24 @@ void MX_FREERTOS_Init(void) {
   /* add semaphores, ... */
   /* USER CODE END RTOS_SEMAPHORES */
 
+  /* Create the semaphore(s) */
+  /* definition and creation of USB_TxDone_Semaphore */
+  osSemaphoreDef(USB_TxDone_Semaphore);
+  USB_TxDone_SemaphoreHandle = osSemaphoreCreate(osSemaphore(USB_TxDone_Semaphore), 1);
+  osSemaphoreWait(USB_TxDone_SemaphoreHandle, 0);
+
   /* USER CODE BEGIN RTOS_TIMERS */
   /* start timers, add new ones, ... */
   /* USER CODE END RTOS_TIMERS */
+
+  /* Create the queue(s) */
+  /* definition and creation of CANMsg_Queue */
+  osMessageQDef(CANMsg_Queue, 5, CANRx_Msg_TypeDef);
+  CANMsg_QueueHandle = osMessageCreate(osMessageQ(CANMsg_Queue), NULL);
+
+  /* definition and creation of USB_TxEvent_Queue */
+  osMessageQDef(USB_TxEvent_Queue, 8, uint32_t);
+  USB_TxEvent_QueueHandle = osMessageCreate(osMessageQ(USB_TxEvent_Queue), NULL);
 
   /* USER CODE BEGIN RTOS_QUEUES */
   /* add queues, ... */
@@ -118,6 +144,22 @@ void MX_FREERTOS_Init(void) {
   /* definition and creation of Encoder_Calib */
   osThreadDef(Encoder_Calib, Task_Encoder_Calib, osPriorityNormal, 0, 128);
   Encoder_CalibHandle = osThreadCreate(osThread(Encoder_Calib), NULL);
+
+  /* definition and creation of Encoder_Service */
+  osThreadDef(Encoder_Service, Task_Encoder_Service, osPriorityLow, 0, 64);
+  Encoder_ServiceHandle = osThreadCreate(osThread(Encoder_Service), NULL);
+
+  /* definition and creation of CAN_Service */
+  osThreadDef(CAN_Service, Task_CAN_Service, osPriorityLow, 0, 64);
+  CAN_ServiceHandle = osThreadCreate(osThread(CAN_Service), NULL);
+
+  /* definition and creation of CAN_Message */
+  osThreadDef(CAN_Message, Task_CAN_Message, osPriorityAboveNormal, 0, 128);
+  CAN_MessageHandle = osThreadCreate(osThread(CAN_Message), NULL);
+
+  /* definition and creation of USB_Tx */
+  osThreadDef(USB_Tx, Task_USB_Tx, osPriorityAboveNormal, 0, 128);
+  USB_TxHandle = osThreadCreate(osThread(USB_Tx), NULL);
 
   /* USER CODE BEGIN RTOS_THREADS */
   /* add threads, ... */
@@ -158,7 +200,7 @@ void Task_LED(void const * argument)
   /* Infinite loop */
   for(;;)
   {
-    osDelay(1);
+    Task_LED_ModeSetting();
   }
   /* USER CODE END Task_LED */
 }
@@ -176,7 +218,7 @@ void Task_RGB(void const * argument)
   /* Infinite loop */
   for(;;)
   {
-    osDelay(1);
+    Task_RGB_ModeSetting();
   }
   /* USER CODE END Task_RGB */
 }
@@ -234,6 +276,78 @@ void Task_Encoder_Calib(void const * argument)
     osDelay(1);
   }
   /* USER CODE END Task_Encoder_Calib */
+}
+
+/* USER CODE BEGIN Header_Task_Encoder_Service */
+/**
+* @brief Function implementing the Encoder_Service thread.
+* @param argument: Not used
+* @retval None
+*/
+/* USER CODE END Header_Task_Encoder_Service */
+void Task_Encoder_Service(void const * argument)
+{
+  /* USER CODE BEGIN Task_Encoder_Service */
+  /* Infinite loop */
+  for(;;)
+  {
+    Task_Encoder_ServiceLoop();
+  }
+  /* USER CODE END Task_Encoder_Service */
+}
+
+/* USER CODE BEGIN Header_Task_CAN_Service */
+/**
+* @brief Function implementing the CAN_Service thread.
+* @param argument: Not used
+* @retval None
+*/
+/* USER CODE END Header_Task_CAN_Service */
+void Task_CAN_Service(void const * argument)
+{
+  /* USER CODE BEGIN Task_CAN_Service */
+  /* Infinite loop */
+  for(;;)
+  {
+    Task_CAN_ServiceLoop();
+  }
+  /* USER CODE END Task_CAN_Service */
+}
+
+/* USER CODE BEGIN Header_Task_CAN_Message */
+/**
+* @brief Function implementing the CAN_Message thread.
+* @param argument: Not used
+* @retval None
+*/
+/* USER CODE END Header_Task_CAN_Message */
+void Task_CAN_Message(void const * argument)
+{
+  /* USER CODE BEGIN Task_CAN_Message */
+  /* Infinite loop */
+  for(;;)
+  {
+    Task_CAN_SendMessage();
+  }
+  /* USER CODE END Task_CAN_Message */
+}
+
+/* USER CODE BEGIN Header_Task_USB_Tx */
+/**
+* @brief Function implementing the USB_Tx thread.
+* @param argument: Not used
+* @retval None
+*/
+/* USER CODE END Header_Task_USB_Tx */
+void Task_USB_Tx(void const * argument)
+{
+  /* USER CODE BEGIN Task_USB_Tx */
+  /* Infinite loop */
+  for(;;)
+  {
+    Task_USB_TxLoop();
+  }
+  /* USER CODE END Task_USB_Tx */
 }
 
 /* Private application code --------------------------------------------------*/

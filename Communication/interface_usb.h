@@ -127,10 +127,21 @@ typedef struct
 	uint32_t print_array[6];
 }USBMsg_TypeDef;
 
+typedef enum
+{
+	USB_TX_EVT_NONE = 0,
+	USB_TX_EVT_MESSAGE = 1,
+	USB_TX_EVT_PROFILE_START = 2,
+	USB_TX_EVT_PROFILE_STOP = 3
+}USBTxEvent_TypeDef;
+
+extern USBMsg_TypeDef USBMsg;
+
 USBRXError_TypeDef USB_CyclicAnalyze(void);
 USBRXError_TypeDef USB_ReceiveMessage_Update(uint8_t w_r_p, USB_PARAM_ID param_id, float data, uint8_t int_or_float);
 void USB_RxIRQHandler(uint8_t *data, uint16_t length);
 void USB_SendMessage(void);
 void USB_PrintProfile(void);
+void USB_TxCpltCallback(void);
 
 #endif

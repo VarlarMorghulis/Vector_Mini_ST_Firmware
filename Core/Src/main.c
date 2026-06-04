@@ -101,7 +101,6 @@ int main(void)
   MX_SPI2_Init();
   MX_TIM1_Init();
   MX_TIM2_Init();
-  MX_TIM7_Init();
   MX_ADC1_Init();
   MX_SPI1_Init();
   MX_USART1_UART_Init();
@@ -124,21 +123,6 @@ int main(void)
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
-//	USB_SendMessage();
-//	  
-//	CAN_SendMessage();
-	  
-//	if(Get_ModeNow() == Save_Param)
-//	{
-//		/*disable global interrupt*/
-//		__disable_irq();
-//		/*write parameters to flash*/
-//		flash_write_param();
-//		/*enable global interrupt*/
-//		__enable_irq();
-//		                                                                   
-//		Set_ModeNow(Motor_Disable);
-//	}
   }
   /* USER CODE END 3 */
 }

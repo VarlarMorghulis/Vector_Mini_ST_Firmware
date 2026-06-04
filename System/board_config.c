@@ -38,9 +38,6 @@ void Board_Init(void)
 	
 	/*enable ADC 2 injection mode sampling*/
 	__HAL_ADC_ENABLE_IT(&hadc2, ADC_IT_JEOC);
-		
-	/*enable TIM7 interrupt*/
-	HAL_TIM_Base_Start_IT(&htim7);
 	
 	/*CAN1 filter init*/
 	FDCAN1_Param_Init();
