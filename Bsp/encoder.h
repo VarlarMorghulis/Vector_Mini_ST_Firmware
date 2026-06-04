@@ -2,6 +2,7 @@
 #define __ENCODER_H__
 
 #include "main.h"
+#include "foc_algorithm.h"
 #include "data_type.h"
 
 /*Encoder type*/
@@ -111,5 +112,6 @@ void Encoder_ChangeDetect(Encoder_TypeDef *Encoder1, Encoder_TypeDef *Encoder2);
 
 void Task_Set_ZeroPosition(MotorControl_TypeDef *MotorControl, Encoder_TypeDef *Encoder);
 
+void Sensored_StateUpdate(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, Encoder_TypeDef *OnBoard_Encoder, Encoder_TypeDef *External_Encoder);
 
 #endif

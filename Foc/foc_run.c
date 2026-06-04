@@ -79,15 +79,6 @@ void Task_Position_Mode(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, PI
 	static int speedloop_count;
 	static int positionloop_count;
 	
-	float theta_elec,theta_mech;
-	float vel_elec,vel_mech;
-	
-	theta_elec = Encoder_GetElePhase(Encoder);
-	theta_mech = Encoder_GetMecPos(Encoder);
-	
-	vel_elec = Encoder_GetEleVel(Encoder);
-	vel_mech = Encoder_GetMecVel(Encoder);
-	
 	static float pos_ref_last;
 	static float pos_err_last;
 	
@@ -107,7 +98,7 @@ void Task_Position_Mode(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, PI
 			/*clear position ref update flag*/
 			MotorControl->posTrajUpdated = false;
 			
-			MotorControl->posShadow = theta_mech;
+			MotorControl->posShadow = FOC->theta_m;
 			
 			/*trapezoid profile plan*/
 			TRAJ_plan(MotorControl->posRef,
@@ -119,7 +110,7 @@ void Task_Position_Mode(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, PI
 		}
 		
 		/*position error between allowed value*/
-		if(fast_abs(theta_mech - MotorControl->posRef) <= MotorControl->pos_error_window)
+		if(fast_abs(FOC->theta_m - MotorControl->posRef) <= MotorControl->pos_error_window)
 			MotorControl->isReachTargetPos = true;
 			
 		TRAJ_eval();
@@ -128,7 +119,7 @@ void Task_Position_Mode(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, PI
 		
 		PID->ref_value = MotorControl->speedShadow;
 		
-		float pos_err = MotorControl->posShadow - theta_mech;
+		float pos_err = MotorControl->posShadow - FOC->theta_m;
 		float d_err = (pos_err - pos_err_last) / Position_Ts;
 		
 		float pos_p_output = MotorControl->pos_Kp * pos_err;
@@ -157,7 +148,7 @@ void Task_Position_Mode(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, PI
 		PID->Kp = MotorControl->speed_Kp;
 		PID->Ki = MotorControl->speed_Ki;
 		
-		PID->fbk_value = vel_mech;
+		PID->fbk_value = FOC->vel_m;
 		PID->error = PID->ref_value - PID->fbk_value;
 		PID->error_sum += PID->error * PID->Ki * Speed_Ts;
 		PID->error_sum = constrain(PID->error_sum, -1.0f, 1.0f);
@@ -171,5 +162,5 @@ void Task_Position_Mode(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, PI
 		speedloop_count = 0;
 	}
 	
-	FOC_Current(FOC, MotorControl, theta_elec, vel_elec);
+	FOC_Current(FOC, MotorControl, FOC->theta_e, FOC->vel_e);
 }

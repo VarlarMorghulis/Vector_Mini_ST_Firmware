@@ -1105,20 +1105,20 @@ static float print_get_value(VarInfo *var)
  **/
 void USB_PrintProfile(void)
 {
-//	if(!USBMsg.print_en)
-//		return;
+	if(!USBMsg.print_en)
+		return;
 	
 	USBMsg.en_channel_num = 5;
 
-//	for(int i = 0; i < USBMsg.en_channel_num; i++)
-//	{
-//		float var_temp = print_get_value(&USBMsg.p_var[i]);
-//		USBMsg.print_array[i] = FloatToIntBit(var_temp);
-//	}
-	USBMsg.print_array[0] = FloatToIntBit(HFI.theta_e);
-	USBMsg.print_array[1] = FloatToIntBit(Fluxobserver.theta_e);
-	USBMsg.print_array[2] = FloatToIntBit(External_Encoder.theta_elec);
-	
+	for(int i = 0; i < USBMsg.en_channel_num; i++)
+	{
+		float var_temp = print_get_value(&USBMsg.p_var[i]);
+		USBMsg.print_array[i] = FloatToIntBit(var_temp);
+	}
+//	USBMsg.print_array[0] = FloatToIntBit(HFI.theta_e);
+//	USBMsg.print_array[1] = FloatToIntBit(Fluxobserver.theta_e);
+//	USBMsg.print_array[2] = FloatToIntBit(External_Encoder.theta_elec);
+//	
 	USBMsg.print_array[USBMsg.en_channel_num] = 0x7F800000;
 	CDC_Transmit_FS((uint8_t *)&USBMsg.print_array, 4 * (USBMsg.en_channel_num + 1));
 }

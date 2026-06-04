@@ -54,7 +54,6 @@ typedef struct
 	float motor_flux;
 	
 	bool isUseSensorless;
-	bool isHFIEnable;
 	
 	float calib_current;
 	float current_limit;

@@ -1,6 +1,7 @@
 #include "foc_task.h"
 
 #include "common_inc.h"
+#include "dwt.h"
 
 MotorControl_TypeDef MotorControl;
 FOC_TypeDef FOC;
@@ -11,7 +12,6 @@ HFI_TypeDef HFI;
 
 ModeNow_TypeDef  ModeLast  = Motor_Disable;
 ErrorNow_TypeDef ErrorLast = No_Error;
-
 
 /**
 	* @brief  Initialize motor control parameters
@@ -50,18 +50,13 @@ void FOC20kHzIRQHandler(void)
 	
 	Temperature_Update(&FOC);
 	
-	Encoder_Update(&MotorControl, &External_Encoder);
-	
 	if(MotorControl.isUseSensorless == true)
 	{
-		Sensorless_StateChange(&FOC, &MotorControl, &Fluxobserver, &HFI);
+		Sensorless_StateUpdate(&FOC, &MotorControl, &Fluxobserver, &HFI);
 	}
 	else
 	{
-		Encoder_Update(&MotorControl, &OnBoard_Encoder);
-		FOC.theta_e = Encoder_GetElePhase(&External_Encoder);
-		FOC.vel_e = Encoder_GetEleVel(&External_Encoder);
-		FOC.vel_m = Encoder_GetMecVel(&External_Encoder);
+		Sensored_StateUpdate(&FOC, &MotorControl, &OnBoard_Encoder, &External_Encoder);
 	}
 
 	switch(MotorControl.ModeNow)

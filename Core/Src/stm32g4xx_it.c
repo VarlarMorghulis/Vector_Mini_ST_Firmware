@@ -290,6 +290,10 @@ void TIM7_IRQHandler(void)
 }
 
 /* USER CODE BEGIN 1 */
+volatile uint32_t FOC_StartCycle;
+volatile uint32_t FOC_Cycle;
+volatile uint64_t FOC_TimeNs;
+volatile uint64_t FOC_TimeUs;
 /**
    * @brief  ADCIRQHandler, deal with FOC related tasks
 			 Interrupt frequency: 20kHz
@@ -300,7 +304,11 @@ void HAL_ADCEx_InjectedConvCpltCallback(ADC_HandleTypeDef *hadc)
 {
 	if(hadc == &hadc2)
 	{		
+		FOC_StartCycle = DWT_GetCycle();
 		FOC20kHzIRQHandler();
+		FOC_Cycle = DWT_GetElapsedCycle(FOC_StartCycle);
+		FOC_TimeNs = DWT_CycleToNs(FOC_Cycle);
+		FOC_TimeUs = DWT_CycleToUs(FOC_Cycle);
 	}
 }
 

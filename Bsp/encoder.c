@@ -547,4 +547,14 @@ void Task_Set_ZeroPosition(MotorControl_TypeDef *MotorControl, Encoder_TypeDef *
 	MotorControl->ModeNow = Save_Param;
 }
 
+void Sensored_StateUpdate(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, Encoder_TypeDef *OnBoard_Encoder, Encoder_TypeDef *External_Encoder)
+{
+	Encoder_Update(MotorControl, OnBoard_Encoder);
+	Encoder_Update(MotorControl, External_Encoder);
+	
+	FOC->theta_e = Encoder_GetElePhase(External_Encoder);
+	FOC->theta_m = Encoder_GetMecPos(External_Encoder);
+	FOC->vel_e = Encoder_GetEleVel(External_Encoder);
+	FOC->vel_m = FOC->vel_e / (float)MotorControl->motor_pole_pairs;
+}
 

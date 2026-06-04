@@ -11,6 +11,9 @@ void Board_Init(void)
 	/*motor control related parameters initialize*/
 	MotorControl_Init();
 	
+	/*data watchpoint and trace init*/
+	DWT_Init();
+	
 	/*delay function init*/
 	delay_init(170);
 	

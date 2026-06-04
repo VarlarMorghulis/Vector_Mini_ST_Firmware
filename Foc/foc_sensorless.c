@@ -293,7 +293,7 @@ float HFI_GetElePhase(HFI_TypeDef *HFI)
 	return HFI->theta_e;
 }
 
-void Sensorless_StateChange(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, Fluxobserver_TypeDef *Fluxobserver, HFI_TypeDef *HFI)
+void Sensorless_StateUpdate(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, Fluxobserver_TypeDef *Fluxobserver, HFI_TypeDef *HFI)
 {
 	float theta_out = HFI->theta_e;
 	float omega_out = HFI->omega_e;

@@ -71,6 +71,6 @@ void HFI_Update(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, HFI_TypeDe
 float Observer_GetElePhase(Fluxobserver_TypeDef *Fluxobserver);
 float Observer_GetEleVel(Fluxobserver_TypeDef *Fluxobserver);
 float HFI_GetElePhase(HFI_TypeDef *HFI);
-void Sensorless_StateChange(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, Fluxobserver_TypeDef *Fluxobserver, HFI_TypeDef *HFI);
+void Sensorless_StateUpdate(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, Fluxobserver_TypeDef *Fluxobserver, HFI_TypeDef *HFI);
 
 #endif
