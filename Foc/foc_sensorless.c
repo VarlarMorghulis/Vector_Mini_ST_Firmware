@@ -48,42 +48,6 @@ static void Sensorless_OutputSet(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorCo
 }
 
 /**
-	* @brief  Set HFI PLL state from final sensorless output before warm-up
-	* @param  *HFI: HFI struct pointer
-	* @param  theta_e: electrical angle
-	* @param  omega_e: electrical velocity
- **/
-static void Sensorless_HFISync(HFI_TypeDef *HFI, float theta_e, float omega_e)
-{
-	HFI->theta_e = normalizeAngle(theta_e);
-	HFI->theta_last = HFI->theta_e;
-	HFI->omega_e = omega_e;
-	HFI->pll_output = HFI->theta_e;
-	HFI->ki_output = -omega_e;
-}
-
-/**
-	* @brief  Set HFI injection voltage with smooth scale
-	* @param  *FOC: FOC struct pointer
-	* @param  *HFI: HFI struct pointer
-	* @param  scale: HFI injection scale 0-1
- **/
-static void Sensorless_HFIInjectionSet(FOC_TypeDef *FOC, HFI_TypeDef *HFI, float scale)
-{
-	HFI->inject_scale = constrain(scale, 0.0f, 1.0f);
-	
-	if(HFI->inject_scale <= 0.001f)
-	{
-		FOC->mod_hfi_uinj = 0.0f;
-		HFI->inj_sign = 1.0f;
-		return;
-	}
-	
-	FOC->mod_hfi_uinj = HFI->inj_sign * HFI->uinj * HFI->inject_scale;
-	HFI->inj_sign = -HFI->inj_sign;
-}
-
-/**
 	* @brief  Initialize flux observer parameters
 	* @param  *Fluxobserver: flux observer struct pointer
  **/
@@ -132,6 +96,8 @@ void Fluxobserver_Update(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, F
 	
 	/*calculate angle with atan*/
 	Fluxobserver->theta_e = fast_atan2(Fluxobserver->sin,Fluxobserver->cos) + _PI;
+	
+	Fluxobserver->theta_e = normalizeAngle(Fluxobserver->theta_e);
 	
 	delta_theta = Fluxobserver->theta_last - Fluxobserver->theta_e;
 	
@@ -260,7 +226,7 @@ void HFI_Update(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, HFI_TypeDe
 	HFI->ki_output += pll_input * HFI->pll_ki * Current_Ts;
 	
 	/*omega calculation*/
-	UTILS_LP_FAST(HFI->omega_e, -(HFI->kp_output + HFI->ki_output), 0.005f);
+	UTILS_LP_FAST(HFI->omega_e, (HFI->kp_output + HFI->ki_output), 0.005f);
 	
 	HFI->pll_output += (HFI->kp_output + HFI->ki_output) * Current_Ts;
 	
@@ -299,35 +265,33 @@ void Sensorless_StateUpdate(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl
 	float omega_out = HFI->omega_e;
 	float abs_hfi_speed;
 	float abs_flux_speed;
-	float hfi_inject_scale = 0.0f;
 	
 	switch(HFI->sensorless_state)
 	{
 		case Sensorless_State_HFI:
-			hfi_inject_scale = 1.0f;
+			HFI->uinj = 0.15f;
 		break;
 		
 		case Sensorless_State_BlendToFlux:
-			hfi_inject_scale = 1.0f - HFI->blend_factor;
+			HFI->uinj = 0.15f;
 		break;
 		
 		case Sensorless_State_BlendToHFI:
-			if(HFI->hfi_valid_count < HFI->hfi_valid_count_min)
-				hfi_inject_scale = (float)(HFI->hfi_valid_count + 1) / (float)HFI->hfi_valid_count_min;
-			else
-				hfi_inject_scale = 1.0f;
+			HFI->uinj = 0.15f;
 		break;
 		
 		case Sensorless_State_Flux:
+			HFI->uinj = 0.0f;
+		break;
 		default:
-			hfi_inject_scale = 0.0f;
+			HFI->uinj = 0.0f;
 		break;
 	}
 	
-	Sensorless_HFIInjectionSet(FOC, HFI, hfi_inject_scale);
+	HFI_Update(FOC, MotorControl, HFI);
 	
-	if(HFI->inject_scale > 0.001f)
-		HFI_Update(FOC, MotorControl, HFI);
+	FOC->mod_hfi_uinj = HFI->inj_sign * HFI->uinj;
+	HFI->inj_sign = -HFI->inj_sign;
 	
 	Fluxobserver_Update(FOC, MotorControl, Fluxobserver);
 	
@@ -377,7 +341,7 @@ void Sensorless_StateUpdate(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl
 				HFI->sensorless_state = Sensorless_State_BlendToHFI;
 				HFI->blend_factor = 1.0f;
 				HFI->hfi_valid_count = 0;
-				Sensorless_HFISync(HFI, Fluxobserver->theta_e, Fluxobserver->omega_e);
+				//Sensorless_HFISync(HFI, Fluxobserver->theta_e, Fluxobserver->omega_e);
 			}
 		}
 		break;

@@ -346,8 +346,7 @@ void Encoder_Update(MotorControl_TypeDef *MotorControl, Encoder_TypeDef *Encoder
 	{
 		if(++ Encoder->disconnect_count >= 500)
 		{
-			if(MotorControl->ModeNow == Calib_EncoderOffset ||  
-			   MotorControl->ModeNow == Current_Mode ||
+			if(MotorControl->ModeNow == Current_Mode ||
   			   MotorControl->ModeNow == Speed_Mode)
 			{
 				Set_ErrorNow(Encoder_Error);

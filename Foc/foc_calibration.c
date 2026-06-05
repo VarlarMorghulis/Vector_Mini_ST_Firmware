@@ -21,7 +21,10 @@ static volatile bool encoder_calib_release_requested;
  **/
 void Calib_Encoder_RequestStart(void)
 {
+	encoder_calib_release_requested = false;
 	encoder_calib_start_requested = true;
+	CalibStep = CS_ENCODER_START;
+	Set_ModeNow(Calib_EncoderOffset);
 }
 
 /**
@@ -40,58 +43,23 @@ void Calib_Encoder_Service(void)
 	if(encoder_calib_release_requested == true)
 	{
 		encoder_calib_release_requested = false;
-		encoder_calib_start_requested = false;
 
-		if(p_error_arr != NULL)
-		{
-			vPortFree(p_error_arr);
-			p_error_arr = NULL;
-		}
-	}
-
-	if(encoder_calib_start_requested == false)
-	{
-		if(p_error_arr != NULL && MotorControl.ModeNow != Calib_EncoderOffset)
-		{
-			vPortFree(p_error_arr);
-			p_error_arr = NULL;
-		}
-
-		return;
-	}
-
-	if(MotorControl.ModeNow != Motor_Disable || MotorControl.ErrorNow != No_Error)
-	{
-		encoder_calib_start_requested = false;
-		return;
-	}
-
-	if(MotorControl.motor_pole_pairs < 1 || MotorControl.motor_pole_pairs > MAX_MOTOR_POLE_PAIRS)
-	{
-		encoder_calib_start_requested = false;
-		Set_ErrorNow(Encoder_Error);
-		return;
-	}
-
-	if(p_error_arr == NULL)
-	{
-		uint32_t sample_num = (uint32_t)MotorControl.motor_pole_pairs * SAMPLES_PER_PPAIR;
-		uint32_t buffer_size = sample_num * sizeof(int);
-
-		p_error_arr = pvPortMalloc(buffer_size);
 		if(p_error_arr == NULL)
 		{
-			encoder_calib_start_requested = false;
-			Set_ErrorNow(Encoder_Error);
-			return;
+			uint32_t sample_num = (uint32_t)MotorControl.motor_pole_pairs * SAMPLES_PER_PPAIR;
+			uint32_t buffer_size = sample_num * sizeof(int);
+
+			p_error_arr = pvPortMalloc(buffer_size);
+
+			memset(p_error_arr, 0, buffer_size);
+			CalibStep = CS_ENCODER_CW_LOOP;
 		}
-
-		memset(p_error_arr, 0, buffer_size);
+		else
+		{
+			vPortFree(p_error_arr);
+			p_error_arr = NULL;
+		}
 	}
-
-	encoder_calib_start_requested = false;
-	CalibStep = CS_NULL;
-	MotorControl.ModeNow = Calib_EncoderOffset;
 }
 
 /**
@@ -119,6 +87,7 @@ void Task_Calib_R_L_Flux(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl)
 
 	/*Flux*/
 	static uint32_t Flux_count;
+	static bool reach_max_duty = false;
 	static const float MAX_DUTY = 0.3f;
 	static float theta_e_flux;
 	static float we_flux;
@@ -468,6 +437,7 @@ void Task_Calib_R_L_Flux(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl)
 		{
 			loop_count  = 0;
 			Flux_count = 0;
+			reach_max_duty = false;
 			theta_e_flux = 0.0f;
 			we_flux = 0.0f;
 			voltage_norm = 0.0f;
@@ -484,13 +454,18 @@ void Task_Calib_R_L_Flux(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl)
 		{
 			theta_e_flux += we_flux * Current_Ts;
 			theta_e_flux = normalizeAngle(theta_e_flux);
-
-			if(fast_abs(FOC->duty) < MAX_DUTY)
+			
+			/*cover the real id iq*/
+			Park_Transform(FOC->Ialpha, FOC->Ibeta, theta_e_flux, &FOC->Id, &FOC->Iq);
+			FOC->mod_hfi_uinj = 0.0f;
+			
+			if(fast_abs(FOC->duty) < MAX_DUTY && reach_max_duty == false)
 			{
 				we_flux += 0.01f;
 			}
 			else
 			{
+				reach_max_duty = true;
 				if(++Flux_count <= 20000)
 				{
 					float vd = FOC->mod_d * FOC->Vbus_filt / 1.5f;
@@ -512,7 +487,7 @@ void Task_Calib_R_L_Flux(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl)
 					CalibStep = CS_MOTOR_FLUX_END;
 				}
 			}
-
+			
 			FOC_Current(FOC, MotorControl, theta_e_flux, we_flux);
 		}
 		break;
@@ -604,19 +579,24 @@ void Task_Calib_Encoder(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, En
 
 		case CS_ENCODER_START:
 		{
-			if(p_error_arr == NULL)
-			{
-				Set_ErrorNow(Encoder_Error);
-				CalibStep = CS_NULL;
-				Calib_Encoder_RequestRelease();
-				break;
-			}
-
 			phase_set        = 0;
 			loop_count       = 0;
 			sample_count     = 0;
 			next_sample_time = 0;
-			CalibStep        = CS_ENCODER_CW_LOOP;
+
+			if(p_error_arr == NULL)
+			{
+				Calib_Encoder_RequestRelease();
+				CalibStep = CS_ENCODER_HEAP_MALLOC;
+			}
+
+		}
+		break;
+
+		case CS_ENCODER_HEAP_MALLOC:
+		{
+			loop_count = 0;
+			PWM_TurnOnHighSides();
 		}
 		break;
 
@@ -723,8 +703,8 @@ void Task_Calib_Encoder(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, En
 			next_sample_time      = 0;
 			CalibStep             = CS_NULL;
 			PWM_TurnOnHighSides();
-			Calib_Encoder_RequestRelease();
 			Set_ModeNow(Save_Param);
+			Calib_Encoder_RequestRelease();
 		}
 		break;
 
