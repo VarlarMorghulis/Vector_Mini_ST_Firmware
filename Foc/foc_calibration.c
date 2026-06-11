@@ -83,9 +83,9 @@ void Task_Calib_R_L_Flux(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl)
 			B_offset_sum = 0;
 			C_offset_sum = 0;
 		
-			if(MotorControl->A_Offset < 2018 || MotorControl->A_Offset > 2078 ||
-			   MotorControl->B_Offset < 2018 || MotorControl->B_Offset > 2078 ||
-			   MotorControl->C_Offset < 2018 || MotorControl->C_Offset > 2078	)
+			if(MotorControl->A_Offset < 2008 || MotorControl->A_Offset > 2088 ||
+			   MotorControl->B_Offset < 2008 || MotorControl->B_Offset > 2088 ||
+			   MotorControl->C_Offset < 2008 || MotorControl->C_Offset > 2088	)
 			{
 				Set_ErrorNow(CurrentOffset_Error);
 				CalibStep = CS_NULL;

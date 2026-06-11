@@ -26,8 +26,6 @@ void MotorControl_Init(void)
 	
 	MotorControl.posTrajUpdated = true;
 	MotorControl.pos_error_window = 0.001f;
-	MotorControl.pos_Kp = 0.5f;
-	MotorControl.pos_Kd = 0.1f;
 }
 
 /**

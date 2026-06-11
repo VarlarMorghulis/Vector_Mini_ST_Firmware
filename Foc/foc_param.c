@@ -45,8 +45,8 @@ void Param_Return_Default(void)
 	MotorControl.posAcc      			= 10.0f * _2PI;
 	MotorControl.posDec      			= 10.0f * _2PI;
 	MotorControl.pos_maxspeed			= 5.0f * _2PI;
-	MotorControl.pos_Kp 				= 0.05f;
-	MotorControl.pos_Kd 				= 0.5f;
+	MotorControl.pos_Kp 				= 0.5f;
+	MotorControl.pos_Kd 				= 0.1f;
 	//MotorControl.isUseAnticogging		= 0;
 	CANMsg.can_hb_set 					= 500;
 	
