@@ -1161,10 +1161,7 @@ void USB_PrintProfile(void)
 		float var_temp = print_get_value(&USBMsg.p_var[i]);
 		USBMsg.print_array[i] = FloatToIntBit(var_temp);
 	}
-//	USBMsg.print_array[0] = FloatToIntBit(HFI.theta_e);
-//	USBMsg.print_array[1] = FloatToIntBit(Fluxobserver.theta_e);
-//	USBMsg.print_array[2] = FloatToIntBit(External_Encoder.theta_elec);
-//
+
 	USBMsg.print_array[USBMsg.en_channel_num] = 0x7F800000;
 	(void)USB_TxWrite((uint8_t *)&USBMsg.print_array, 4 * (USBMsg.en_channel_num + 1), USB_TX_PROFILE_TIMEOUT_MS);
 }

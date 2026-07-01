@@ -6,8 +6,6 @@
 extern osMessageQId CANMsg_QueueHandle;
 extern osMessageQId USB_TxEvent_QueueHandle;
 
-void BSP1kHzIRQHandler(void);
-
 void Task_LED_ModeSetting(void);
 void Task_RGB_ModeSetting(void);
 void Task_Encoder_ServiceLoop(void);

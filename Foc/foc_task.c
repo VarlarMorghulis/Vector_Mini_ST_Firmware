@@ -103,21 +103,6 @@ void FOC20kHzIRQHandler(void)
 		default:break;
 	}
 	
-	/*no error*/
-	if(MotorControl.ErrorNow == No_Error)
-	{
-		LED_SetState(0, (uint8_t)MotorControl.ModeNow);
-	}
-	/*error*/
-	else
-	{
-		/*tolerant when writing paramters to flash*/
-		if(MotorControl.ModeNow != Save_Param && MotorControl.ModeNow != Default_Param)
-			MotorControl.ModeNow = Motor_Disable;
-		
-		LED_SetState(1, (uint8_t)MotorControl.ErrorNow);
-	}
-	
 	if(ModeLast != Motor_Disable && MotorControl.ModeNow == Motor_Disable) 
 	{
 		Clear_RunningData();

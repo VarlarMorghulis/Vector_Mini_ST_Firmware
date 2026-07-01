@@ -13,6 +13,9 @@
 
 CANMsg_TypeDef CANMsg;
 
+static uint32_t CAN_BaudrateLast = 1000;
+static uint8_t CAN_NodeIdLast = 0x00;
+
 extern osMessageQId CANMsg_QueueHandle;
 extern MotorControl_TypeDef MotorControl;
 extern ModeNow_TypeDef ModeLast;
@@ -20,18 +23,27 @@ extern FOC_TypeDef FOC;
 extern Encoder_TypeDef OnBoard_Encoder,External_Encoder;
 extern InterfaceParam_TypeDef InterfaceParam;
 
-/**
-	* @brief  FDCAN1 Filter Init  
-			  Stdandard ID, Range Mode 
- **/
-void FDCAN1_Param_Init(void)
+static void FDCAN1_ConfigBitTiming(void)
+{
+	if(CANMsg.baudrate <= 1000)
+	{
+		hfdcan1.Init.DataPrescaler = 10000 / CANMsg.baudrate;
+		hfdcan1.Init.NominalPrescaler = 10000 / CANMsg.baudrate;
+	}
+	else
+	{
+		hfdcan1.Init.DataPrescaler = 10000 / CANMsg.baudrate;
+		hfdcan1.Init.NominalPrescaler = 10;
+	}
+}
+
+static void FDCAN1_ConfigFilter(void)
 {
 	FDCAN_FilterTypeDef FDCAN_Filter;
 	
 	FDCAN_Filter.IdType 		= FDCAN_STANDARD_ID;
 	FDCAN_Filter.FilterIndex 	= 0;
 	FDCAN_Filter.FilterType		= FDCAN_FILTER_RANGE;
-	
 	FDCAN_Filter.FilterConfig	= FDCAN_FILTER_TO_RXFIFO0;
 
 	FDCAN_Filter.FilterID1 = (((uint32_t)CANMsg.node_id) << 8);
@@ -46,7 +58,10 @@ void FDCAN1_Param_Init(void)
 	{
 		Error_Handler();
 	}
-	
+}
+
+static void FDCAN1_StartWithNotification(void)
+{
 	if(HAL_FDCAN_Start(&hfdcan1) != HAL_OK)
 	{
 		Error_Handler();
@@ -56,8 +71,19 @@ void FDCAN1_Param_Init(void)
 	{
 		Error_Handler();
 	}
-	
+}
+
+/**
+	* @brief  FDCAN1 Filter Init  
+			  Stdandard ID, Range Mode 
+ **/
+void FDCAN1_Param_Init(void)
+{
 	CANMsg.baudrate = 1000;
+	FDCAN1_ConfigFilter();
+	FDCAN1_StartWithNotification();
+	CAN_BaudrateLast = CANMsg.baudrate;
+	CAN_NodeIdLast = CANMsg.node_id;
 }
 
 /**
@@ -127,42 +153,30 @@ void CAN_SetEncoderState(int data)
 }
 
 /**
-	* @brief  Switch CAN baudrate when baudrate setting changes
+	* @brief  Reconfigure CAN when baudrate or node id setting changes
  **/
-void CAN_BaudRateSwitching(void)
+void CAN_ParamChange(void)
 {
-	static uint32_t baudrate_last = 1000;
-	
-	if(baudrate_last != CANMsg.baudrate)
+	if(CAN_BaudrateLast != CANMsg.baudrate || CAN_NodeIdLast != CANMsg.node_id)
     {
 		if (HAL_FDCAN_Stop(&hfdcan1) != HAL_OK)
 		{
 			Error_Handler();
 		}
 		
-		if(CANMsg.baudrate <= 1000)
-		{
-			hfdcan1.Init.DataPrescaler = 10000 / CANMsg.baudrate;
-			hfdcan1.Init.NominalPrescaler = 10000 / CANMsg.baudrate;			
-		}
-		else
-		{
-			hfdcan1.Init.DataPrescaler = 10000 / CANMsg.baudrate;
-			hfdcan1.Init.NominalPrescaler = 10;
-		}
+		FDCAN1_ConfigBitTiming();
 
 		if (HAL_FDCAN_Init(&hfdcan1) != HAL_OK)
 		{
 			Error_Handler();
 		}
 
-		if (HAL_FDCAN_Start(&hfdcan1) != HAL_OK)
-		{
-			Error_Handler();
-		}
+		FDCAN1_ConfigFilter();
+		FDCAN1_StartWithNotification();
 	}
 	
-	baudrate_last = CANMsg.baudrate;
+	CAN_BaudrateLast = CANMsg.baudrate;
+	CAN_NodeIdLast = CANMsg.node_id;
 }
 
 /**

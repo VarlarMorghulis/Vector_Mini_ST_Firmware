@@ -308,7 +308,7 @@ void Task_Calib_R_L_Flux(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl)
 			R_current[1] = 0.0f;
 		    R_current[2] = 0.0f;
 
-			if(MotorControl->motor_phase_resistance > 0.2f)
+			if(MotorControl->motor_phase_resistance > 0.5f)
 			{
 				Set_ErrorNow(Large_Phase_Resistance);
 				CalibStep = CS_NULL;

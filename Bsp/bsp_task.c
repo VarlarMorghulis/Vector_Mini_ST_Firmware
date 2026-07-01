@@ -3,13 +3,24 @@
 extern MotorControl_TypeDef MotorControl;
 extern Encoder_TypeDef OnBoard_Encoder,External_Encoder;
 
-void BSP1kHzIRQHandler(void)
-{
-}
-
 void Task_LED_ModeSetting(void)
 {
-	LED_Task();
+	/*no error*/
+	if(MotorControl.ErrorNow == No_Error)
+	{
+		LED_SetState(0, (uint8_t)MotorControl.ModeNow);
+	}
+	/*error*/
+	else
+	{
+		/*tolerant when writing paramters to flash*/
+		if(MotorControl.ModeNow != Save_Param && MotorControl.ModeNow != Default_Param)
+			MotorControl.ModeNow = Motor_Disable;
+		
+		LED_SetState(1, (uint8_t)MotorControl.ErrorNow);
+	}
+	
+	LED_ModeSetting();
 	osDelay(200);
 }
 
@@ -53,14 +64,14 @@ void Task_Encoder_ServiceLoop(void)
 
 void Task_CAN_ServiceLoop(void)
 {
-	static uint16_t baudrate_switching_count;
+	static uint16_t can_param_change_count;
 
 	CAN_DisConnect_Handle();
 
-	if(++baudrate_switching_count >= 100)
+	if(++can_param_change_count >= 100)
 	{
-		CAN_BaudRateSwitching();
-		baudrate_switching_count = 0;
+		CAN_ParamChange();
+		can_param_change_count = 0;
 	}
 
 	osDelay(1);

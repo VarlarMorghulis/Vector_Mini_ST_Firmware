@@ -26,7 +26,7 @@ void LED_SetGPIO(void)
 	* @brief  LED Task (0.2s)
     * @param  mode_or_error: 0 mode 1 error
  **/
-void LED_Task(void)
+void LED_ModeSetting(void)
 {
 	/*type of mode or error changed, reset all LEDs*/
 	if(LED.mode_or_error_last != LED.mode_or_error ||

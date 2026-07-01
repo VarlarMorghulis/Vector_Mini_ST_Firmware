@@ -34,5 +34,5 @@ typedef struct
 }LED_TypeDef;
 
 void LED_SetState(bool mode_or_error,uint8_t blink_num);
-void LED_Task(void);
+void LED_ModeSetting(void);
 #endif

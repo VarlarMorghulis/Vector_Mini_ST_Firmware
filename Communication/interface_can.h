@@ -114,7 +114,7 @@ typedef struct
 
 void FDCAN1_Param_Init(void);
 void CAN_DisConnect_Handle(void);
-void CAN_BaudRateSwitching(void);
+void CAN_ParamChange(void);
 void CAN_ReceiveMessage_Update(CAN_PARAM_ID param_id, float data);
 void CAN_SendMessage_Update(CAN_PARAM_ID param_id, float data);
 void CANRxIRQHandler(void);
