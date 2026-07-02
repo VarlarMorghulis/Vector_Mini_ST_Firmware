@@ -126,6 +126,11 @@ void Task_USB_TxLoop(void)
 			profile_active = false;
 			return;
 		}
+		else if(usb_tx_event == USB_TX_EVT_ENTER_BOOT)
+		{
+			USB_EnterBootloader();
+			return;
+		}
 	}
 
 	if(profile_active && USBMsg.print_en)

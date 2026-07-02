@@ -45,6 +45,7 @@
 
 /* Private variables ---------------------------------------------------------*/
 /* USER CODE BEGIN Variables */
+extern volatile uint32_t g_app_boot_stage;
 
 /* USER CODE END Variables */
 osThreadId defaultTaskHandle;
@@ -177,7 +178,9 @@ void MX_FREERTOS_Init(void) {
 void StartDefaultTask(void const * argument)
 {
   /* init code for USB_Device */
+  g_app_boot_stage = 10U;
   MX_USB_Device_Init();
+  g_app_boot_stage = 11U;
   /* USER CODE BEGIN StartDefaultTask */
   /* Infinite loop */
   for(;;)

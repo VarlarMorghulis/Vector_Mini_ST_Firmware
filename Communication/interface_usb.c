@@ -11,12 +11,33 @@
 #include "foc_errhandle.h"
 #include "encoder.h"
 #include "interface_can.h"
+#include <string.h>
 
 #define USB_TX_MESSAGE_TIMEOUT_MS 20U
 #define USB_TX_PROFILE_TIMEOUT_MS 1U
 
+#define VL_SOF0                  0xA5U
+#define VL_SOF1                  0x5AU
+#define VL_HEADER_CRC_LEN        6U
+#define VL_HEADER_FIELD          0x18U
+#define VL_TYPE_ACK              0x00U
+#define VL_TYPE_FW_UPDATE        0x50U
+#define VL_FLAG_IS_RESP          0x04U
+#define VL_FLAG_ERROR            0x02U
+#define VL_OP_FW_ENTER_BOOT      0x36U
+#define VL_STATUS_OK             0x00U
+#define VL_STATUS_BAD_FRAME      0x02U
+#define VL_STATUS_UNKNOWN_OP     0x03U
+#define VL_MIN_FRAME_LEN         10U
+#define VL_MAX_PAYLOAD_LEN       52U
+#define VL_RX_BUFFER_LEN         96U
+
 USBMsg_TypeDef USBMsg;
 USBRxStep_TypeDef USBRXStep = USB_RX_NULL;
+static uint8_t VL_BootSeq;
+static uint8_t VL_BootOp;
+static uint8_t VL_RxBuffer[VL_RX_BUFFER_LEN];
+static uint16_t VL_RxLen;
 
 extern MotorControl_TypeDef MotorControl;
 extern ModeNow_TypeDef ModeLast;
@@ -29,6 +50,25 @@ extern InterfaceParam_TypeDef InterfaceParam;
 extern Cyclic_TypeDef Cyclic;
 extern osMessageQId USB_TxEvent_QueueHandle;
 extern osSemaphoreId USB_TxDone_SemaphoreHandle;
+
+static uint16_t VL_Crc16Ccitt(const uint8_t *data, uint16_t len)
+{
+	uint16_t crc = 0xFFFFU;
+
+	for(uint16_t i = 0; i < len; i++)
+	{
+		crc ^= ((uint16_t)data[i] << 8);
+		for(uint8_t bit = 0; bit < 8; bit++)
+		{
+			if((crc & 0x8000U) != 0U)
+				crc = (uint16_t)((crc << 1) ^ 0x1021U);
+			else
+				crc <<= 1;
+		}
+	}
+
+	return crc;
+}
 
 static void USB_PostTxEvent(USBTxEvent_TypeDef tx_event)
 {
@@ -68,11 +108,159 @@ static bool USB_TxWrite(uint8_t *buf, uint16_t len, uint32_t timeout_ms)
 	return false;
 }
 
+static void VL_SendResponse(uint8_t seq, uint8_t op, uint8_t status)
+{
+	uint8_t frame[10];
+	uint16_t crc;
+	uint8_t type = (status == VL_STATUS_OK) ? (VL_TYPE_ACK | VL_FLAG_IS_RESP) :
+									  (VL_TYPE_ACK | VL_FLAG_IS_RESP | VL_FLAG_ERROR);
+
+	frame[0] = VL_SOF0;
+	frame[1] = VL_SOF1;
+	frame[2] = VL_HEADER_FIELD;
+	frame[3] = type;
+	frame[4] = seq;
+	frame[5] = 0U;
+	frame[6] = op;
+	frame[7] = status;
+
+	crc = VL_Crc16Ccitt(&frame[2], 6U);
+	frame[8] = (uint8_t)(crc & 0xFFU);
+	frame[9] = (uint8_t)(crc >> 8);
+
+	(void)USB_TxWrite(frame, sizeof(frame), USB_TX_MESSAGE_TIMEOUT_MS);
+}
+
+static bool VL_IsFrame(const uint8_t *data, uint16_t length)
+{
+	return (data != NULL && length >= 2U && data[0] == VL_SOF0 && data[1] == VL_SOF1);
+}
+
+static bool VL_MayBeFrame(const uint8_t *data, uint16_t length)
+{
+	return (VL_RxLen > 0U) ||
+	       (data != NULL && length > 0U && (data[0] == VL_SOF0 || (length >= 2U && data[0] == VL_SOF0 && data[1] == VL_SOF1)));
+}
+
+static void VL_HandleFirmwareFrame(uint8_t *data, uint16_t length)
+{
+	uint8_t seq;
+	uint8_t op;
+	uint8_t status = VL_STATUS_BAD_FRAME;
+	uint16_t payload_len;
+	uint16_t frame_len;
+	uint16_t rx_crc;
+	uint16_t calc_crc;
+
+	if(data == NULL || length < 10U)
+	{
+		return;
+	}
+
+	seq = data[4];
+	op = data[6];
+	payload_len = data[5];
+	frame_len = (uint16_t)(VL_MIN_FRAME_LEN + payload_len);
+
+	if(length < frame_len || data[2] != VL_HEADER_FIELD || ((data[3] & 0xF0U) != VL_TYPE_FW_UPDATE))
+	{
+		VL_SendResponse(seq, op, status);
+		return;
+	}
+
+	rx_crc = (uint16_t)data[frame_len - 2U] | ((uint16_t)data[frame_len - 1U] << 8);
+	calc_crc = VL_Crc16Ccitt(&data[2], (uint16_t)(VL_HEADER_CRC_LEN + payload_len));
+	if(rx_crc != calc_crc)
+	{
+		VL_SendResponse(seq, op, status);
+		return;
+	}
+
+	if(op == VL_OP_FW_ENTER_BOOT)
+	{
+		VL_BootSeq = seq;
+		VL_BootOp = op;
+		USB_PostTxEvent(USB_TX_EVT_ENTER_BOOT);
+	}
+	else
+	{
+		status = VL_STATUS_UNKNOWN_OP;
+		VL_SendResponse(seq, op, status);
+	}
+}
+
 /**
 	* @brief  USB ring buffer data analyze
 			  use finite state machine
     * @retval USBRxError
  **/
+static void VL_ParseRxBuffer(void)
+{
+	while(VL_RxLen >= 2U)
+	{
+		uint16_t sof = 0U;
+		uint8_t payload_len;
+		uint16_t frame_len;
+
+		while((sof + 1U) < VL_RxLen && (VL_RxBuffer[sof] != VL_SOF0 || VL_RxBuffer[sof + 1U] != VL_SOF1))
+		{
+			sof++;
+		}
+
+		if(sof > 0U)
+		{
+			VL_RxLen = (uint16_t)(VL_RxLen - sof);
+			memmove(VL_RxBuffer, &VL_RxBuffer[sof], VL_RxLen);
+		}
+
+		if(VL_RxLen < 2U)
+			break;
+
+		if(VL_RxBuffer[0] != VL_SOF0 || VL_RxBuffer[1] != VL_SOF1)
+		{
+			VL_RxLen = 0U;
+			break;
+		}
+
+		if(VL_RxLen < VL_MIN_FRAME_LEN)
+			break;
+
+		payload_len = VL_RxBuffer[5];
+		if(payload_len > VL_MAX_PAYLOAD_LEN)
+		{
+			VL_SendResponse(VL_RxBuffer[4], VL_RxBuffer[6], VL_STATUS_BAD_FRAME);
+			VL_RxLen = (uint16_t)(VL_RxLen - 2U);
+			memmove(VL_RxBuffer, &VL_RxBuffer[2], VL_RxLen);
+			continue;
+		}
+
+		frame_len = (uint16_t)(VL_MIN_FRAME_LEN + payload_len);
+		if(VL_RxLen < frame_len)
+			break;
+
+		VL_HandleFirmwareFrame(VL_RxBuffer, frame_len);
+		VL_RxLen = (uint16_t)(VL_RxLen - frame_len);
+		memmove(VL_RxBuffer, &VL_RxBuffer[frame_len], VL_RxLen);
+	}
+}
+
+static void VL_RxIRQHandler(uint8_t *data, uint16_t length)
+{
+	if(data == NULL || length == 0U)
+		return;
+
+	if(length > (VL_RX_BUFFER_LEN - VL_RxLen))
+	{
+		VL_RxLen = 0U;
+	}
+
+	if(length <= VL_RX_BUFFER_LEN)
+	{
+		memcpy(&VL_RxBuffer[VL_RxLen], data, length);
+		VL_RxLen = (uint16_t)(VL_RxLen + length);
+		VL_ParseRxBuffer();
+	}
+}
 USBRXError_TypeDef USB_CyclicAnalyze(void)
 {
 	while(1)
@@ -1044,6 +1232,12 @@ void USB_RxIRQHandler(uint8_t *data, uint16_t length)
 {
 	USBRXError_TypeDef USBRXError;
 
+	if(VL_IsFrame(data, length) || VL_MayBeFrame(data, length))
+	{
+		VL_RxIRQHandler(data, length);
+		return;
+	}
+
 	/*write data to ring buffer*/
 	Cyclic_Write(data, length);
 	/*read data of ring buffer and analyze*/
@@ -1097,6 +1291,14 @@ void USB_RxIRQHandler(uint8_t *data, uint16_t length)
 		}
 		break;
 	}
+}
+
+void USB_EnterBootloader(void)
+{
+	VL_SendResponse(VL_BootSeq, VL_BootOp, VL_STATUS_OK);
+	*VECTOR_BOOT_MAGIC_ADDR = VECTOR_BOOT_MAGIC_VALUE;
+	osDelay(20);
+	NVIC_SystemReset();
 }
 
 /**
