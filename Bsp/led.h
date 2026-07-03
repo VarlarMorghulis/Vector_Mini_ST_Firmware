@@ -33,6 +33,9 @@ typedef struct
 	uint8_t cnt;
 }LED_TypeDef;
 
+/**
+  * @brief  Handle e.
+  **/
 void LED_SetState(bool mode_or_error,uint8_t blink_num);
 void LED_ModeSetting(void);
 #endif

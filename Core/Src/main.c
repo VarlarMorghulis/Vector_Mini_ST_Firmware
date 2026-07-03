@@ -110,12 +110,10 @@ int main(void)
   MX_USART1_UART_Init();
   /* USER CODE BEGIN 2 */
   g_app_boot_stage = 4U;
-  //Board_Init();
   /* USER CODE END 2 */
 
   /* Call init function for freertos objects (in cmsis_os2.c) */
   MX_FREERTOS_Init();
-  g_app_boot_stage = 5U;
 
   /* Start scheduler */
   osKernelStart();

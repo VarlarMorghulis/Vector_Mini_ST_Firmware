@@ -3,6 +3,9 @@
 
 #include "common_inc.h"
 
+/**
+  * @brief  Handle t.
+  **/
 void Board_Init(void);
 
 #endif

@@ -31,6 +31,9 @@ typedef struct
 	uint8_t B;
 }RGB_Color;
 
+/**
+  * @brief  Handle r.
+  **/
 void RGB_SetColor(uint8_t LedId, RGB_Color *Color);
 void Reset_Load(void);
 void RGB_SendArray(void);

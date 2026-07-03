@@ -56,6 +56,9 @@ typedef enum
 	
 }CalibStep_TyepeDef;
 
+/**
+  * @brief  Handle x.
+  **/
 void Task_Calib_R_L_Flux(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl);
 void Task_Calib_Encoder(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, Encoder_TypeDef *Encoder);
 void Calib_Encoder_RequestStart(void);

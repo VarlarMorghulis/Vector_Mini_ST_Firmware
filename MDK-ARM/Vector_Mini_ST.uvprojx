@@ -707,9 +707,9 @@
           <GroupName>Communication</GroupName>
           <Files>
             <File>
-              <FileName>ring_buffer.c</FileName>
+              <FileName>interface_uart.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\Communication\ring_buffer.c</FilePath>
+              <FilePath>..\Communication\interface_uart.c</FilePath>
             </File>
             <File>
               <FileName>interface_can.c</FileName>
@@ -720,6 +720,11 @@
               <FileName>interface_usb.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\Communication\interface_usb.c</FilePath>
+            </File>
+            <File>
+              <FileName>protocol.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Communication\protocol.c</FilePath>
             </File>
           </Files>
         </Group>

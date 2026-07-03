@@ -82,61 +82,36 @@ void Task_CAN_SendMessage(void)
 	CAN_SendMessage();
 }
 
+void Task_UART_RxLoop(void)
+{
+	UART_RxTaskLoop();
+}
+
+void Task_UART_TxLoop(void)
+{
+	UART_TxTaskLoop();
+}
+
+void Task_USB_RxLoop(void)
+{
+	USB_RxTaskLoop();
+}
+
 void Task_USB_TxLoop(void)
 {
-	static bool profile_active = false;
 	uint32_t usb_tx_event = USB_TX_EVT_NONE;
-	BaseType_t event_received;
-
-	if(profile_active && !USBMsg.print_en)
-	{
-		profile_active = false;
-	}
-
-	if(profile_active)
-	{
-		event_received = xQueueReceive(USB_TxEvent_QueueHandle, &usb_tx_event, 0);
-	}
-	else
-	{
-		event_received = xQueueReceive(USB_TxEvent_QueueHandle, &usb_tx_event, portMAX_DELAY);
-	}
+	BaseType_t event_received = xQueueReceive(USB_TxEvent_QueueHandle, &usb_tx_event, portMAX_DELAY);
 
 	if(event_received == pdPASS)
 	{
-		if(usb_tx_event == USB_TX_EVT_MESSAGE)
+		if(usb_tx_event == USB_TX_EVT_PARAM_READ_RESP)
 		{
-			USB_SendMessage();
-
-			if(profile_active)
-			{
-				osDelay(1);
-			}
-
-			return;
-		}
-		else if(usb_tx_event == USB_TX_EVT_PROFILE_START)
-		{
-			USBMsg.print_en = 1;
-			profile_active = true;
-		}
-		else if(usb_tx_event == USB_TX_EVT_PROFILE_STOP)
-		{
-			USBMsg.print_en = 0;
-			profile_active = false;
-			return;
+			USB_SendPendingParamReadResponse();
 		}
 		else if(usb_tx_event == USB_TX_EVT_ENTER_BOOT)
 		{
 			USB_EnterBootloader();
-			return;
 		}
-	}
-
-	if(profile_active && USBMsg.print_en)
-	{
-		USB_PrintProfile();
-		osDelay(1);
 	}
 }
 

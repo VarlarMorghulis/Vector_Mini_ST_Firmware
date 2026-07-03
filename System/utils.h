@@ -29,18 +29,27 @@ typedef struct
 	float gain0,gain1;
 }IIR_Butterworth_TypeDef;
 
+/**
+  * @brief  Handle n.
+  **/
 float constrain(float amt, float low, float high);
 float normalizeAngle(float angle);
 uint32_t FloatToIntBit(float x);
 float IntBitToFloat(uint32_t x);
 float IIR_Butterworth(float input, IIR_Butterworth_TypeDef * IIR_Butterworth_t);
 float fast_abs(float x);
+/**
+  * @brief  Handle q.
+  **/
 float fast_sq(float x);
 float fast_max(float x,float y);
 float fast_min(float x,float y);
 float fast_sin(float theta);
 float fast_cos(float theta);
 float fast_atan2(float y, float x);
+/**
+  * @brief  Handle t.
+  **/
 float fast_sqrt(float x);
 float fast_pow(float x, int y);
 float sign_hard(float x);

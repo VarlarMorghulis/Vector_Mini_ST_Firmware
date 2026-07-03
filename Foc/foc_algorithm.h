@@ -35,6 +35,9 @@ typedef struct
 void Clarke_Transform(float a, float b, float c, float *alpha, float *beta);
 void Inverse_Clarke_Transform(float alpha, float beta, float *a, float *b, float *c);
 void Park_Transform(float alpha, float beta, float theta, float *d, float *q);
+/**
+  * @brief  Handle m.
+  **/
 void Inverse_Park_Transform(float d, float q, float theta, float *alpha, float *beta);
 void SVM_ZeroInjection(float a, float b, float c, float *tA, float *tB, float *tC);
 void SVM_SectorJudge(float alpha, float beta, float *tA, float *tB, float *tC ,int32_t *sector);
@@ -42,6 +45,9 @@ void Set_A_Duty(float duty);
 void Set_B_Duty(float duty);
 void Set_C_Duty(float duty);
 
+/**
+  * @brief  Handle e.
+  **/
 void FOC_Voltage(FOC_TypeDef *FOC, float Vd_set, float Vq_set, float phase);
 void FOC_Current(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, float phase, float phase_vel);
 

@@ -46,18 +46,24 @@ typedef struct
 	uint16_t A_Offset;
 	uint16_t B_Offset;
 	uint16_t C_Offset;
+	float current_output_limit;
+	float allowed_max_phase_current;
+	
+	float speed_output_limit;
+	float allowed_max_speed;
 	
 	int32_t motor_pole_pairs;
 	float motor_phase_resistance;
 	float motor_d_inductance;
 	float motor_q_inductance;
 	float motor_flux;
+
+	float calib_current;
+	float allowed_max_phase_resistance;
+	float allowed_max_phase_inductance;
+	float allowed_max_flux;
 	
 	bool isUseSensorless;
-	
-	float calib_current;
-	float current_limit;
-	float speed_limit;
 	
 	float idRef;
 	float id_Kp;

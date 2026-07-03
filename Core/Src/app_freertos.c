@@ -46,6 +46,13 @@
 /* Private variables ---------------------------------------------------------*/
 /* USER CODE BEGIN Variables */
 extern volatile uint32_t g_app_boot_stage;
+osThreadId UART_RxHandle;
+osThreadId UART_TxHandle;
+osMessageQId UART_TxEvent_QueueHandle;
+osSemaphoreId UART_TxDone_SemaphoreHandle;
+StreamBufferHandle_t UART_RxStreamBufferHandle;
+osThreadId USB_RxHandle;
+StreamBufferHandle_t USB_RxStreamBufferHandle;
 
 /* USER CODE END Variables */
 osThreadId defaultTaskHandle;
@@ -64,6 +71,9 @@ osSemaphoreId USB_TxDone_SemaphoreHandle;
 
 /* Private function prototypes -----------------------------------------------*/
 /* USER CODE BEGIN FunctionPrototypes */
+void Task_UART_Rx(void const * argument);
+void Task_UART_Tx(void const * argument);
+void Task_USB_Rx(void const * argument);
 
 /* USER CODE END FunctionPrototypes */
 
@@ -94,15 +104,18 @@ void MX_FREERTOS_Init(void) {
   /* add mutexes, ... */
   /* USER CODE END RTOS_MUTEX */
 
-  /* USER CODE BEGIN RTOS_SEMAPHORES */
-  /* add semaphores, ... */
-  /* USER CODE END RTOS_SEMAPHORES */
-
-  /* Create the semaphore(s) */
+  /* Create the semaphores(s) */
   /* definition and creation of USB_TxDone_Semaphore */
   osSemaphoreDef(USB_TxDone_Semaphore);
   USB_TxDone_SemaphoreHandle = osSemaphoreCreate(osSemaphore(USB_TxDone_Semaphore), 1);
+
+  /* USER CODE BEGIN RTOS_SEMAPHORES */
   osSemaphoreWait(USB_TxDone_SemaphoreHandle, 0);
+
+  osSemaphoreDef(UART_TxDone_Semaphore);
+  UART_TxDone_SemaphoreHandle = osSemaphoreCreate(osSemaphore(UART_TxDone_Semaphore), 1);
+  osSemaphoreWait(UART_TxDone_SemaphoreHandle, 0);
+  /* USER CODE END RTOS_SEMAPHORES */
 
   /* USER CODE BEGIN RTOS_TIMERS */
   /* start timers, add new ones, ... */
@@ -118,7 +131,10 @@ void MX_FREERTOS_Init(void) {
   USB_TxEvent_QueueHandle = osMessageCreate(osMessageQ(USB_TxEvent_Queue), NULL);
 
   /* USER CODE BEGIN RTOS_QUEUES */
-  /* add queues, ... */
+  osMessageQDef(UART_TxEvent_Queue, 8, uint32_t);
+  UART_TxEvent_QueueHandle = osMessageCreate(osMessageQ(UART_TxEvent_Queue), NULL);
+  UART_RxStreamBufferHandle = xStreamBufferCreate(128, 1);
+  USB_RxStreamBufferHandle = xStreamBufferCreate(512, 1);
   /* USER CODE END RTOS_QUEUES */
 
   /* Create the thread(s) */
@@ -163,7 +179,14 @@ void MX_FREERTOS_Init(void) {
   USB_TxHandle = osThreadCreate(osThread(USB_Tx), NULL);
 
   /* USER CODE BEGIN RTOS_THREADS */
-  /* add threads, ... */
+  osThreadDef(UART_Rx, Task_UART_Rx, osPriorityAboveNormal, 0, 128);
+  UART_RxHandle = osThreadCreate(osThread(UART_Rx), NULL);
+
+  osThreadDef(UART_Tx, Task_UART_Tx, osPriorityAboveNormal, 0, 128);
+  UART_TxHandle = osThreadCreate(osThread(UART_Tx), NULL);
+
+  osThreadDef(USB_Rx, Task_USB_Rx, osPriorityAboveNormal, 0, 128);
+  USB_RxHandle = osThreadCreate(osThread(USB_Rx), NULL);
   /* USER CODE END RTOS_THREADS */
 
 }
@@ -178,9 +201,7 @@ void MX_FREERTOS_Init(void) {
 void StartDefaultTask(void const * argument)
 {
   /* init code for USB_Device */
-  g_app_boot_stage = 10U;
   MX_USB_Device_Init();
-  g_app_boot_stage = 11U;
   /* USER CODE BEGIN StartDefaultTask */
   /* Infinite loop */
   for(;;)
@@ -258,6 +279,7 @@ void Task_Init(void const * argument)
 {
   /* USER CODE BEGIN Task_Init */
   Task_Board_Init();
+  UART_ServiceInit();
   vTaskDelete(NULL);
   /* USER CODE END Task_Init */
 }
@@ -355,6 +377,29 @@ void Task_USB_Tx(void const * argument)
 
 /* Private application code --------------------------------------------------*/
 /* USER CODE BEGIN Application */
+void Task_UART_Rx(void const * argument)
+{
+  for(;;)
+  {
+    Task_UART_RxLoop();
+  }
+}
+
+void Task_UART_Tx(void const * argument)
+{
+  for(;;)
+  {
+    Task_UART_TxLoop();
+  }
+}
+
+void Task_USB_Rx(void const * argument)
+{
+  for(;;)
+  {
+    Task_USB_RxLoop();
+  }
+}
 
 /* USER CODE END Application */
 

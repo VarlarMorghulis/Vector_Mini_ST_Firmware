@@ -11,11 +11,29 @@
 
 extern InterfaceParam_TypeDef InterfaceParam;
 
+/**
+	* @brief  Get flash page number from address
+ **/
 static uint32_t flash_get_page(uint32_t addr);
+/**
+	* @brief  Align size up to specified boundary
+ **/
 static uint32_t flash_align_up(uint32_t size, uint32_t align);
+/**
+	* @brief  Get required flash page count from address and data size
+ **/
 static uint32_t flash_get_page_count(uint32_t addr, uint32_t size);
+/**
+	* @brief  Erase flash pages covered by data size
+ **/
 static bool flash_erase_by_size(uint32_t addr, uint32_t size);
+/**
+	* @brief  Write parameter data into flash
+ **/
 static bool flash_write_data(uint32_t addr, const void *data, uint32_t size);
+/**
+	* @brief  Read parameter data from flash
+ **/
 static void flash_read_data(uint32_t addr, void *data, uint32_t size);
 
 /**

@@ -8,9 +8,8 @@
 	* @param  *MotorControl: MotorControl struct pointer
 	* @param  *Encoder: encoder struct pointer
 	* @param  *Fluxobserver: flux observer struct pointer
-	* @param  *HFI: high frequency injection struct pointer
  **/
-void Task_Current_Mode(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, Encoder_TypeDef *Encoder, Fluxobserver_TypeDef *Fluxobserver, HFI_TypeDef *HFI)
+void Task_Current_Mode(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, Encoder_TypeDef *Encoder, Fluxobserver_TypeDef *Fluxobserver)
 {
 	FOC_Current(FOC, MotorControl, FOC->theta_e, FOC->vel_e);
 }
@@ -59,7 +58,7 @@ void Task_Speed_Mode(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, PID_T
 		PID->ref_value  = MotorControl->speedShadow;
 		
 		MotorControl->idRef = 0.0f;
-		MotorControl->iqRef = Speed_PI_Ctrl(PID) * MotorControl->current_limit;
+		MotorControl->iqRef = Speed_PI_Ctrl(PID) * MotorControl->current_output_limit;
 
 		speedloop_count = 0;
 	}
@@ -157,7 +156,7 @@ void Task_Position_Mode(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, PI
 		PID->output = constrain(PID->output,-1.0f,1.0f);
 	
 		MotorControl->idRef = 0.0f;
-		MotorControl->iqRef = PID->output * MotorControl->current_limit;
+		MotorControl->iqRef = PID->output * MotorControl->current_output_limit;
 	
 		speedloop_count = 0;
 	}

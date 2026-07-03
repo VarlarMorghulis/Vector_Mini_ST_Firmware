@@ -22,7 +22,6 @@
 #include "usbd_cdc_if.h"
 
 /* USER CODE BEGIN INCLUDE */
-#include "ring_buffer.h"
 #include "interface_usb.h"
 /* USER CODE END INCLUDE */
 
@@ -167,6 +166,7 @@ static int8_t CDC_Init_FS(void)
 static int8_t CDC_DeInit_FS(void)
 {
   /* USER CODE BEGIN 4 */
+  USB_NotifyDisconnected();
   return (USBD_OK);
   /* USER CODE END 4 */
 }
@@ -229,7 +229,11 @@ static int8_t CDC_Control_FS(uint8_t cmd, uint8_t* pbuf, uint16_t length)
     break;
 
     case CDC_SET_CONTROL_LINE_STATE:
-
+      if(pbuf != NULL)
+      {
+        uint16_t control_line_state = (uint16_t)pbuf[2] | ((uint16_t)pbuf[3] << 8);
+        USB_SetControlLineState(control_line_state);
+      }
     break;
 
     case CDC_SEND_BREAK:
@@ -262,10 +266,10 @@ static int8_t CDC_Control_FS(uint8_t cmd, uint8_t* pbuf, uint16_t length)
 static int8_t CDC_Receive_FS(uint8_t* Buf, uint32_t *Len)
 {
   /* USER CODE BEGIN 6 */
+  USB_RxIRQHandler(Buf, *Len);
+
   USBD_CDC_SetRxBuffer(&hUsbDeviceFS, &Buf[0]);
   USBD_CDC_ReceivePacket(&hUsbDeviceFS);
-  
-  USB_RxIRQHandler(Buf, *Len);	
 	
   return (USBD_OK);
   /* USER CODE END 6 */

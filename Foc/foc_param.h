@@ -39,14 +39,17 @@ typedef struct
 	float pos_kd;
 	
 	float calib_current;
-	float current_limit;
-	float speed_limit;
+	float current_output_limit;
+	float speed_output_limit;
 
 	float can_hb;
 	
 	uint32_t magic_word;
 }InterfaceParam_TypeDef;
 
+/**
+  * @brief  Handle t.
+  **/
 void Param_Return_Default(void);
 void Param_Upload(void);
 void Param_Download(void);

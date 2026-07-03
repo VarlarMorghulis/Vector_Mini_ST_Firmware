@@ -3,6 +3,9 @@
 
 #include "main.h"
 
+/**
+  * @brief  Handle t.
+  **/
 void MotorControl_Init(void);
 void FOC20kHzIRQHandler(void);
 

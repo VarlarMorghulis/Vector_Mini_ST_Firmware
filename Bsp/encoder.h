@@ -94,6 +94,9 @@ typedef struct
 #define EXT_ENC_CS_ENABLE  EXT_ENC_CS_GPIO_Port->BSRR = (uint32_t)EXT_ENC_CS_Pin << 16U
 #define EXT_ENC_CS_DISABLE EXT_ENC_CS_GPIO_Port->BSRR = EXT_ENC_CS_Pin        		
 
+/**
+  * @brief  Handle t.
+  **/
 void Encoder_ParamInit(Encoder_TypeDef *Encoder);
 
 uint16_t ReadTLE5012B_Raw(Encoder_Source source);
@@ -101,6 +104,9 @@ uint16_t ReadMT6816_Raw(Encoder_Source source);
 uint16_t ReadMT6701_Raw(Encoder_Source source);
 uint16_t ReadSPIEncoder_Raw(Encoder_TypeDef *Encoder);
 
+/**
+  * @brief  Handle e.
+  **/
 void Encoder_Update(MotorControl_TypeDef *MotorControl, Encoder_TypeDef *Encoder);
 float Encoder_GetEleVel(Encoder_TypeDef *Encoder);
 float Encoder_GetMecVel(Encoder_TypeDef *Encoder);
@@ -108,6 +114,9 @@ float Encoder_GetElePhase(Encoder_TypeDef *Encoder);
 float Encoder_GetMecPos(Encoder_TypeDef *Encoder);
 float Encoder_GetCountInCPR_Ratio(Encoder_TypeDef *Encoder);
 
+/**
+  * @brief  Handle t.
+  **/
 void Encoder_ChangeDetect(Encoder_TypeDef *Encoder1, Encoder_TypeDef *Encoder2);
 
 void Task_Set_ZeroPosition(MotorControl_TypeDef *MotorControl, Encoder_TypeDef *Encoder);

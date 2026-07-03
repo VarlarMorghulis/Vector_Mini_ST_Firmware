@@ -17,6 +17,7 @@
 #include "dma.h"
 #include "spi.h"
 #include "tim.h"
+#include "usart.h"
 #include "usb_device.h"
 #include "usbd_cdc_if.h"
 
@@ -24,6 +25,7 @@
 #include "cmsis_os.h"
 #include "FreeRTOS.h"
 #include "queue.h"
+#include "stream_buffer.h"
 
 /*Bsp*/
 #include "dwt.h"
@@ -47,8 +49,8 @@
 #include "foc_task.h"
 
 /*Communication*/
-#include "ring_buffer.h"
 #include "interface_can.h"
+#include "interface_uart.h"
 #include "interface_usb.h"
 
 /*System*/

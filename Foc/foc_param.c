@@ -36,8 +36,8 @@ void Param_Return_Default(void)
 	memset(&External_Encoder.offset_lut, 0, 128 * 4);
 	
 	MotorControl.calib_current 			= 10.0f;
-	MotorControl.current_limit 			= 30.0f;
-	MotorControl.speed_limit   			= 200.0f * _2PI;
+	MotorControl.current_output_limit 			= 30.0f;
+	MotorControl.speed_output_limit   			= 200.0f * _2PI;
 	MotorControl.speedAcc      			= 50.0f * _2PI;
 	MotorControl.speedDec      			= 50.0f * _2PI;
 	MotorControl.speed_Kp 				= 0.05f;
@@ -87,13 +87,13 @@ void Param_Upload(void)
 	InterfaceParam.offset_lut[i + 128] 	  = (float)External_Encoder.offset_lut[i];
 	
 	InterfaceParam.calib_current 		  = MotorControl.calib_current;
-	InterfaceParam.current_limit 		  = MotorControl.current_limit;	
+	InterfaceParam.current_output_limit 		  = MotorControl.current_output_limit;	
 	InterfaceParam.id_kp 				  = MotorControl.id_Kp;
 	InterfaceParam.id_ki 				  = MotorControl.id_Ki;
 	InterfaceParam.iq_kp 				  = MotorControl.iq_Kp;
 	InterfaceParam.iq_ki 				  = MotorControl.iq_Ki;
 	
-	InterfaceParam.speed_limit 			  = MotorControl.speed_limit;
+	InterfaceParam.speed_output_limit 			  = MotorControl.speed_output_limit;
 	InterfaceParam.speedAcc 			  = MotorControl.speedAcc;
 	InterfaceParam.speedDec 			  = MotorControl.speedDec;
 	InterfaceParam.speed_kp 			  = MotorControl.speed_Kp;
@@ -150,13 +150,13 @@ void Param_Download(void)
 		External_Encoder.offset_lut[i] 		= (int32_t)InterfaceParam.offset_lut[i + 128];
 		
 		MotorControl.calib_current 			= InterfaceParam.calib_current;
-		MotorControl.current_limit 			= InterfaceParam.current_limit;
+		MotorControl.current_output_limit 			= InterfaceParam.current_output_limit;
 		MotorControl.id_Kp 					= InterfaceParam.id_kp;
 		MotorControl.id_Ki 					= InterfaceParam.id_ki;
 		MotorControl.iq_Kp 					= InterfaceParam.iq_kp;
 		MotorControl.iq_Ki 					= InterfaceParam.iq_ki;
 
-		MotorControl.speed_limit   			= InterfaceParam.speed_limit;
+		MotorControl.speed_output_limit   			= InterfaceParam.speed_output_limit;
 		MotorControl.speedAcc      			= InterfaceParam.speedAcc;
 		MotorControl.speedDec      			= InterfaceParam.speedDec;
 		MotorControl.speed_Kp 				= InterfaceParam.speed_kp;

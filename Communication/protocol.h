@@ -1,0 +1,31 @@
+#ifndef __PROTOCOL_H__
+#define __PROTOCOL_H__
+
+#include "main.h"
+#include <stdbool.h>
+
+typedef enum
+{
+	VL_STATUS_OK = 0x00,
+	VL_STATUS_CRC_ERROR = 0x01,
+	VL_STATUS_BAD_FRAME = 0x02,
+	VL_STATUS_UNKNOWN_OP = 0x03,
+	VL_STATUS_UNKNOWN_PARAM = 0x04,
+	VL_STATUS_RESERVED_TYPE_ERROR = 0x05,
+	VL_STATUS_OUT_OF_RANGE = 0x06,
+	VL_STATUS_WRITE_DENIED = 0x07,
+	VL_STATUS_BUSY = 0x08,
+	VL_STATUS_PAYLOAD_TOO_LONG = 0x09
+}VL_Status_TypeDef;
+
+/**
+  * @brief  Handle vl enter boot callback.
+  **/
+typedef void (*VL_EnterBootCallback)(uint8_t seq, uint8_t op);
+typedef bool (*VL_SendParamReadCallback)(uint8_t seq, uint16_t param_id, float value);
+
+void VectorLink_Init(VL_EnterBootCallback enter_boot, VL_SendParamReadCallback send_param_read);
+void VectorLink_ProcessBytes(const uint8_t *data, uint16_t length);
+uint16_t VectorLink_Crc16Ccitt(const uint8_t *data, uint16_t len);
+
+#endif

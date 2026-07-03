@@ -218,7 +218,7 @@ void CAN_ReceiveMessage_Update(CAN_PARAM_ID param_id, float data)
 		
 		case CAN_SET_CURRENT:
 			ModeSwitch_Handle(Current_Mode);
-			if(fast_abs(data) <= MotorControl.current_limit)
+			if(fast_abs(data) <= MotorControl.current_output_limit)
 				MotorControl.iqRef = data;
 		break;
 		case CAN_GET_CURRENT_SET:
@@ -227,7 +227,7 @@ void CAN_ReceiveMessage_Update(CAN_PARAM_ID param_id, float data)
 				
 		case CAN_SET_SPEED:
 			ModeSwitch_Handle(Speed_Mode);
-			if(fast_abs(data) <= MotorControl.speed_limit * ONE_BY_2PI)
+			if(fast_abs(data) <= MotorControl.speed_output_limit * ONE_BY_2PI)
 				MotorControl.speedRef = data * _2PI;
 		break;
 		case CAN_GET_SPEED_SET:
@@ -282,18 +282,18 @@ void CAN_ReceiveMessage_Update(CAN_PARAM_ID param_id, float data)
 		
 		case CAN_SET_CURRENT_LIMIT:
 			if(data >= 0.0f && data <= 60.0f)
-				MotorControl.current_limit = data;
+				MotorControl.current_output_limit = data;
 		break;
 		case CAN_GET_CURRENT_LIMIT:
-			CAN_SendMessage_Update(CAN_GET_CURRENT_LIMIT, MotorControl.current_limit);
+			CAN_SendMessage_Update(CAN_GET_CURRENT_LIMIT, MotorControl.current_output_limit);
 		break;
 		
 		case CAN_SET_SPEED_LIMIT:
 			if(data >=0.0f && data <= 400.0f)
-				MotorControl.speed_limit = data * _2PI;
+				MotorControl.speed_output_limit = data * _2PI;
 		break;
 		case CAN_GET_SPEED_LIMIT:
-			CAN_SendMessage_Update(CAN_GET_SPEED_LIMIT, MotorControl.speed_limit * ONE_BY_2PI);
+			CAN_SendMessage_Update(CAN_GET_SPEED_LIMIT, MotorControl.speed_output_limit * ONE_BY_2PI);
 		break;
 			
 		case CAN_SET_SPEED_ACC:
@@ -345,7 +345,7 @@ void CAN_ReceiveMessage_Update(CAN_PARAM_ID param_id, float data)
 		break;
 		
 		case CAN_SET_POS_MAXSPEED:
-			if(fast_abs(data) <= MotorControl.speed_limit * ONE_BY_2PI)
+			if(fast_abs(data) <= MotorControl.speed_output_limit * ONE_BY_2PI)
 				MotorControl.pos_maxspeed = data * _2PI;			
 		break;
 		case CAN_GET_POS_MAXSPEED:

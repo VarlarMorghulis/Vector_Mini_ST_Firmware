@@ -27,6 +27,7 @@
 #include "usbd_cdc.h"
 
 /* USER CODE BEGIN Includes */
+#include "interface_usb.h"
 
 /* USER CODE END Includes */
 
@@ -378,6 +379,7 @@ void HAL_PCD_DisconnectCallback(PCD_HandleTypeDef *hpcd)
   /* USER CODE END HAL_PCD_DisconnectCallback_PreTreatment */
   USBD_LL_DevDisconnected((USBD_HandleTypeDef*)hpcd->pData);
   /* USER CODE BEGIN HAL_PCD_DisconnectCallback_PostTreatment */
+  USB_NotifyDisconnected();
 
   /* USER CODE END HAL_PCD_DisconnectCallback_PostTreatment */
 }

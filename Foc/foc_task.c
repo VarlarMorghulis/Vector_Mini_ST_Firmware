@@ -7,7 +7,6 @@ FOC_TypeDef FOC;
 PID_TypeDef PID_Speed;
 Encoder_TypeDef OnBoard_Encoder,External_Encoder;
 Fluxobserver_TypeDef Fluxobserver;
-HFI_TypeDef HFI;
 
 extern osThreadId FlashHandle;
 
@@ -25,7 +24,6 @@ void MotorControl_Init(void)
 	Encoder_ParamInit(&OnBoard_Encoder);
 	
 	Fluxobserver_ParamInit(&Fluxobserver);
-	HFI_ParamInit(&HFI);
 	
 	MotorControl.posTrajUpdated = true;
 	MotorControl.pos_error_window = 0.001f;
@@ -53,7 +51,7 @@ void FOC20kHzIRQHandler(void)
 	
 	if(MotorControl.isUseSensorless == true)
 	{
-		Sensorless_StateUpdate(&FOC, &MotorControl, &Fluxobserver, &HFI);
+		Fluxobserver_Update(&FOC, &MotorControl, &Fluxobserver);
 	}
 	else
 	{
@@ -67,7 +65,7 @@ void FOC20kHzIRQHandler(void)
 		break;
 		
 		case Current_Mode:
-			Task_Current_Mode(&FOC, &MotorControl, &External_Encoder, &Fluxobserver, &HFI);
+			Task_Current_Mode(&FOC, &MotorControl, &External_Encoder, &Fluxobserver);
 		break;
 		
 		case Speed_Mode:
