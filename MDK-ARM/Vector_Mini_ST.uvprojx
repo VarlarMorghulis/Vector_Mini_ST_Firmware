@@ -612,11 +612,6 @@
           <GroupName>Bsp</GroupName>
           <Files>
             <File>
-              <FileName>dwt.c</FileName>
-              <FileType>1</FileType>
-              <FilePath>..\Bsp\dwt.c</FilePath>
-            </File>
-            <File>
               <FileName>led.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\Bsp\led.c</FilePath>

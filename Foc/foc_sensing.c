@@ -8,6 +8,7 @@
 
 extern MotorControl_TypeDef MotorControl;
 extern FOC_TypeDef FOC;
+extern MotorLimit_TypeDef MotorLimit;
 
 //#pragma arm section code = "CCMRAMCODE"
 
@@ -31,9 +32,9 @@ void Vbus_Update(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl)
 	   MotorControl->ModeNow == Calib_EncoderOffset)
 	{
 		/*over voltage protect*/
-		if(FOC->Vbus_filt > 30.0f)
+		if(FOC->Vbus_filt > MotorLimit.max_vbus)
 		{
-			if(++overvoltage_count >= 10000)
+			if(++overvoltage_count >= 20)
 			{
 				Set_ErrorNow(Over_Voltage);
 			}
@@ -45,9 +46,9 @@ void Vbus_Update(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl)
 		}
 			
 		/*under voltage protect*/
-		if(FOC->Vbus_filt < 10.0f)
+		if(FOC->Vbus_filt < MotorLimit.min_vbus)
 		{
-			if(++undervoltage_count >= 10000)
+			if(++undervoltage_count >= 200)
 			{
 				Set_ErrorNow(Under_Voltage);
 				undervoltage_count = 0;
@@ -67,6 +68,8 @@ void Vbus_Update(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl)
  **/
 void Current_Cal(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl)
 {
+	static int overcurrent_count;
+	
 	/*when actual current is near zero, adc offset is outght to be around 2048*/
 	if(MotorControl->A_Offset < 1948 || MotorControl->A_Offset > 2148 ||
 	   MotorControl->B_Offset < 1948 || MotorControl->B_Offset > 2148 ||
@@ -82,11 +85,19 @@ void Current_Cal(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl)
 		FOC->Ic = -((float)((int16_t)CURRENT_ADC->IC_ADC_CHANNEL - MotorControl->C_Offset)) * SENSING_CURR_FACTOR;
 	}
 	
-	float i_limit = MotorControl->current_output_limit + 10.0f;
+	float i_limit = MotorLimit.max_phase_current;
 	
 	if(fast_abs(FOC->Ia) > i_limit || fast_abs(FOC->Ib) > i_limit || fast_abs(FOC->Ic) > i_limit)
 	{
-		Set_ErrorNow(Over_Current);
+		if(++overcurrent_count > 20)
+		{
+			Set_ErrorNow(Over_Current);
+			overcurrent_count = 0;
+		}
+	}
+	else
+	{
+		overcurrent_count = 0;
 	}
 }
 
@@ -99,7 +110,7 @@ void Temperature_Update(FOC_TypeDef *FOC)
 	static float count;
 	
 	/*from NTC datasheet*/
-	const float B = 3455.0f;
+	const float B = 3435.0f;
 	float R2 = 10.0f;
 	float T2 = 25.0f;
 	
@@ -117,7 +128,7 @@ void Temperature_Update(FOC_TypeDef *FOC)
 		count = 0;
 	}
 	
-	if(FOC->temp >= 100.0f)
+	if(FOC->temp > MotorLimit.max_temp)
 	{
 		Set_ErrorNow(High_Temprature);
 	}

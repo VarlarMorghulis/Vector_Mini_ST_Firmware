@@ -51,8 +51,6 @@
 /* Private variables ---------------------------------------------------------*/
 
 /* USER CODE BEGIN PV */
-volatile uint32_t g_app_boot_stage;
-
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -75,8 +73,6 @@ int main(void)
 {
 
   /* USER CODE BEGIN 1 */
-  g_app_boot_stage = 1U;
-
   /* USER CODE END 1 */
 
   /* MCU Configuration--------------------------------------------------------*/
@@ -85,16 +81,12 @@ int main(void)
   HAL_Init();
 
   /* USER CODE BEGIN Init */
-  g_app_boot_stage = 2U;
-
   /* USER CODE END Init */
 
   /* Configure the system clock */
   SystemClock_Config();
 
   /* USER CODE BEGIN SysInit */
-  g_app_boot_stage = 3U;
-
   /* USER CODE END SysInit */
 
   /* Initialize all configured peripherals */
@@ -109,7 +101,6 @@ int main(void)
   MX_SPI1_Init();
   MX_USART1_UART_Init();
   /* USER CODE BEGIN 2 */
-  g_app_boot_stage = 4U;
   /* USER CODE END 2 */
 
   /* Call init function for freertos objects (in cmsis_os2.c) */

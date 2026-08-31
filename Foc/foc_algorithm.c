@@ -287,6 +287,11 @@ void FOC_Current(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, float pha
 	/*voltage normalize*/
 	float V_to_mod = 1.5f / FOC->Vbus_filt;
 	
+	MotorControl->id_Kp = MotorControl->motor_d_inductance * MotorControl->current_bandwidth;
+	MotorControl->iq_Kp = MotorControl->motor_q_inductance * MotorControl->current_bandwidth;
+	MotorControl->id_Ki = MotorControl->motor_phase_resistance * MotorControl->current_bandwidth;
+	MotorControl->iq_Ki = MotorControl->motor_phase_resistance * MotorControl->current_bandwidth;
+	
 	/*apply PI control*/
 	float Ierr_d = MotorControl->idRef - FOC->Id;
 	float Ierr_q = MotorControl->iqRef - FOC->Iq;

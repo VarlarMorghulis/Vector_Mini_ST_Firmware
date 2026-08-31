@@ -22,9 +22,17 @@ typedef enum
   * @brief  Handle vl enter boot callback.
   **/
 typedef void (*VL_EnterBootCallback)(uint8_t seq, uint8_t op);
-typedef bool (*VL_SendParamReadCallback)(uint8_t seq, uint16_t param_id, float value);
+typedef bool (*VL_SendParamValueCallback)(uint8_t seq, uint8_t op, uint16_t param_id, float value, uint8_t status);
+typedef bool (*VL_SendParamStatusCallback)(uint8_t seq, uint8_t op, uint8_t status);
+typedef void (*VL_StreamRequestCallback)(uint8_t seq,
+                                         uint8_t op,
+                                         const uint8_t *payload,
+                                         uint8_t payload_len);
 
-void VectorLink_Init(VL_EnterBootCallback enter_boot, VL_SendParamReadCallback send_param_read);
+void VectorLink_Init(VL_EnterBootCallback enter_boot,
+					 VL_SendParamValueCallback send_param_value,
+					 VL_SendParamStatusCallback send_param_status,
+					 VL_StreamRequestCallback stream_request);
 void VectorLink_ProcessBytes(const uint8_t *data, uint16_t length);
 uint16_t VectorLink_Crc16Ccitt(const uint8_t *data, uint16_t len);
 

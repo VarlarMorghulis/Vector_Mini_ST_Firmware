@@ -40,6 +40,7 @@ static UART_ServiceState_TypeDef UART_State;
 static uint8_t UART_RxDmaBuffer[UART_RX_DMA_BUFFER_LEN];
 
 extern MotorControl_TypeDef MotorControl;
+extern MotorLimit_TypeDef MotorLimit;
 extern Encoder_TypeDef OnBoard_Encoder;
 extern Encoder_TypeDef External_Encoder;
 extern FOC_TypeDef FOC;
@@ -459,11 +460,11 @@ static UARTRXError_TypeDef UART_ReadValue(UART_PARAM_ID id, float *value)
 		case UART_SPEED_KI: *value = MotorControl.speed_Ki; return UART_NO_ERROR;
 		case UART_POS_ACC: *value = MotorControl.posAcc * ONE_BY_2PI; return UART_NO_ERROR;
 		case UART_POS_DEC: *value = MotorControl.posDec * ONE_BY_2PI; return UART_NO_ERROR;
-		case UART_POS_MAXSPEED: *value = MotorControl.pos_maxspeed * ONE_BY_2PI; return UART_NO_ERROR;
+		case UART_POS_MAXSPEED: *value = MotorControl.speed_output_limit * ONE_BY_2PI; return UART_NO_ERROR;
 		case UART_POS_KP: *value = MotorControl.pos_Kp; return UART_NO_ERROR;
 		case UART_POS_KD: *value = MotorControl.pos_Kd; return UART_NO_ERROR;
 		case UART_CAN_BR: *value = (float)CANMsg.baudrate; return UART_NO_ERROR;
-		case UART_CAN_HB: *value = (float)CANMsg.can_hb_set; return UART_NO_ERROR;
+		case UART_CAN_HB: *value = (float)MotorLimit.can_hb_timeout; return UART_NO_ERROR;
 		case UART_VBUS: *value = FOC.Vbus_filt; return UART_NO_ERROR;
 		case UART_IBUS: *value = FOC.Ibus_filt; return UART_NO_ERROR;
 		case UART_IA: *value = FOC.Ia; return UART_NO_ERROR;
@@ -508,14 +509,14 @@ static UARTRXError_TypeDef UART_WriteValue(UART_PARAM_ID id, float value, bool i
 
 		case UART_CURRENT_SET:
 			ModeSwitch_Handle(Current_Mode);
-			if(fast_abs(value) > MotorControl.current_output_limit)
+			if(fast_abs(value) > MotorLimit.max_phase_current)
 				return UART_DATA_OUT_OF_RANGE;
 			MotorControl.iqRef = value;
 			return UART_NO_ERROR;
 
 		case UART_SPEED_SET:
 			ModeSwitch_Handle(Speed_Mode);
-			if(fast_abs(value) > MotorControl.speed_output_limit * ONE_BY_2PI)
+			if(fast_abs(value) > MotorLimit.max_speed * ONE_BY_2PI)
 				return UART_DATA_OUT_OF_RANGE;
 			MotorControl.speedRef = value * _2PI;
 			return UART_NO_ERROR;
@@ -601,9 +602,9 @@ static UARTRXError_TypeDef UART_WriteValue(UART_PARAM_ID id, float value, bool i
 			return UART_NO_ERROR;
 
 		case UART_POS_MAXSPEED:
-			if(fast_abs(value) > MotorControl.speed_output_limit * ONE_BY_2PI)
+			if(value < 0.0f || value > MotorLimit.max_speed * ONE_BY_2PI)
 				return UART_DATA_OUT_OF_RANGE;
-			MotorControl.pos_maxspeed = value * _2PI;
+			MotorControl.speed_output_limit = value * _2PI;
 			return UART_NO_ERROR;
 
 		case UART_POS_KP:
@@ -636,7 +637,7 @@ static UARTRXError_TypeDef UART_WriteValue(UART_PARAM_ID id, float value, bool i
 				return UART_DATA_INVALID;
 			if(data_int != 0 && (data_int < 500 || data_int > 1000))
 				return UART_DATA_OUT_OF_RANGE;
-			CANMsg.can_hb_set = (uint32_t)data_int;
+			MotorLimit.can_hb_timeout = (uint32_t)data_int;
 			return UART_NO_ERROR;
 
 		default:

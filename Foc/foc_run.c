@@ -37,13 +37,13 @@ void Task_Speed_Mode(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, PID_T
 		{
 			if(MotorControl->speedRef > MotorControl->speedShadow)
 			{
-				MotorControl->speedShadow += MotorControl->speedAcc * _2PI * Speed_Ts;
+				MotorControl->speedShadow += MotorControl->speedAcc * Speed_Ts;
 				if(MotorControl->speedShadow > MotorControl->speedRef)
 					MotorControl->speedShadow = MotorControl->speedRef;
 			}
 			else if(MotorControl->speedRef < MotorControl->speedShadow)
 			{
-					MotorControl->speedShadow -= MotorControl->speedDec * _2PI * Speed_Ts;
+					MotorControl->speedShadow -= MotorControl->speedDec * Speed_Ts;
 					if(MotorControl->speedShadow < MotorControl->speedRef)
 						MotorControl->speedShadow = MotorControl->speedRef;			
 			}
@@ -103,7 +103,7 @@ void Task_Position_Mode(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, PI
 			TRAJ_plan(MotorControl->posRef,
 					  MotorControl->posShadow,
 					  MotorControl->speedShadow,
-					  MotorControl->pos_maxspeed,
+					  MotorControl->speed_output_limit,
 					  MotorControl->posAcc, 
 					  MotorControl->posDec);
 		}
@@ -128,13 +128,13 @@ void Task_Position_Mode(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, PI
 		if(MotorControl->isReachTargetPos == false)
 		{
 			PID->ref_value  += pos_p_output;
-			PID->ref_value  = constrain(PID->ref_value, -MotorControl->pos_maxspeed, MotorControl->pos_maxspeed);
+			PID->ref_value  = constrain(PID->ref_value, -MotorControl->speed_output_limit, MotorControl->speed_output_limit);
 		}
 		/* normal position loop without trajectory plan*/
 		else
 		{
 			PID->ref_value = pos_p_output + pos_d_output; 
-			PID->ref_value  = constrain(PID->ref_value, -MotorControl->pos_maxspeed, MotorControl->pos_maxspeed);
+			PID->ref_value  = constrain(PID->ref_value, -MotorControl->speed_output_limit, MotorControl->speed_output_limit);
 		}
 		
 		pos_err_last = pos_err;

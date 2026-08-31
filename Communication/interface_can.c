@@ -18,6 +18,7 @@ static uint8_t CAN_NodeIdLast = 0x00;
 
 extern osMessageQId CANMsg_QueueHandle;
 extern MotorControl_TypeDef MotorControl;
+extern MotorLimit_TypeDef MotorLimit;
 extern ModeNow_TypeDef ModeLast;
 extern FOC_TypeDef FOC;
 extern Encoder_TypeDef OnBoard_Encoder,External_Encoder;
@@ -91,7 +92,7 @@ void FDCAN1_Param_Init(void)
  **/
 void CAN_DisConnect_Handle(void)
 {
-	if(CANMsg.can_hb_set != 0)
+	if(MotorLimit.can_hb_timeout != 0)
 	{
 		if(MotorControl.ModeNow  == Current_Mode || 
 		   MotorControl.ModeNow  == Speed_Mode   || 
@@ -108,7 +109,7 @@ void CAN_DisConnect_Handle(void)
 	if(CANMsg.can_rx_en == true && CANMsg.can_hb_en == true)
 	{
 		/*timeout protect*/
-		if(++ CANMsg.can_hb_count >= CANMsg.can_hb_set)
+		if(++ CANMsg.can_hb_count >= MotorLimit.can_hb_timeout)
 		{
 			Set_ErrorNow(CAN_DisConnect);
 		}
@@ -218,7 +219,7 @@ void CAN_ReceiveMessage_Update(CAN_PARAM_ID param_id, float data)
 		
 		case CAN_SET_CURRENT:
 			ModeSwitch_Handle(Current_Mode);
-			if(fast_abs(data) <= MotorControl.current_output_limit)
+			if(fast_abs(data) <= MotorLimit.max_phase_current)
 				MotorControl.iqRef = data;
 		break;
 		case CAN_GET_CURRENT_SET:
@@ -227,7 +228,7 @@ void CAN_ReceiveMessage_Update(CAN_PARAM_ID param_id, float data)
 				
 		case CAN_SET_SPEED:
 			ModeSwitch_Handle(Speed_Mode);
-			if(fast_abs(data) <= MotorControl.speed_output_limit * ONE_BY_2PI)
+			if(fast_abs(data) <= MotorLimit.max_speed * ONE_BY_2PI)
 				MotorControl.speedRef = data * _2PI;
 		break;
 		case CAN_GET_SPEED_SET:
@@ -345,11 +346,11 @@ void CAN_ReceiveMessage_Update(CAN_PARAM_ID param_id, float data)
 		break;
 		
 		case CAN_SET_POS_MAXSPEED:
-			if(fast_abs(data) <= MotorControl.speed_output_limit * ONE_BY_2PI)
-				MotorControl.pos_maxspeed = data * _2PI;			
+			if(data >= 0.0f && data <= MotorLimit.max_speed * ONE_BY_2PI)
+				MotorControl.speed_output_limit = data * _2PI;			
 		break;
 		case CAN_GET_POS_MAXSPEED:
-			CAN_SendMessage_Update(CAN_GET_POS_MAXSPEED, MotorControl.pos_maxspeed * ONE_BY_2PI);		
+			CAN_SendMessage_Update(CAN_GET_POS_MAXSPEED, MotorControl.speed_output_limit * ONE_BY_2PI);		
 		break;
 		
 		case CAN_SET_POS_KP:
@@ -389,10 +390,10 @@ void CAN_ReceiveMessage_Update(CAN_PARAM_ID param_id, float data)
 		
 		case CAN_SET_CAN_HB:
 			if((data_int >= 500 && data <= 1000) || data_int == 0)
-				CANMsg.can_hb_set = data_int;
+				MotorLimit.can_hb_timeout = data_int;
 		break;
 		case CAN_GET_CAN_HB:
-			CAN_SendMessage_Update(CAN_GET_CAN_HB, (float)CANMsg.can_hb_set);
+			CAN_SendMessage_Update(CAN_GET_CAN_HB, (float)MotorLimit.can_hb_timeout);
 		break;
 		
 		/*state parameters*/

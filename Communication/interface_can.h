@@ -107,8 +107,7 @@ typedef struct
 	bool can_rx_en;
 	bool can_tx_en;
 	bool can_hb_en;
-	/*heart beat timeout setting (ms)*/
-	uint32_t can_hb_set;
+	/*heart beat timeout count (ms)*/
 	uint32_t can_hb_count;
 }CANMsg_TypeDef;
 

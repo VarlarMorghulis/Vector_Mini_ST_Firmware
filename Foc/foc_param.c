@@ -5,6 +5,7 @@
 InterfaceParam_TypeDef InterfaceParam;
 
 extern MotorControl_TypeDef MotorControl;
+extern MotorLimit_TypeDef MotorLimit;
 extern Encoder_TypeDef OnBoard_Encoder,External_Encoder;
 extern CANMsg_TypeDef CANMsg;
 
@@ -35,20 +36,33 @@ void Param_Return_Default(void)
 	External_Encoder.zero_count			= 0;
 	memset(&External_Encoder.offset_lut, 0, 128 * 4);
 	
-	MotorControl.calib_current 			= 10.0f;
-	MotorControl.current_output_limit 			= 30.0f;
-	MotorControl.speed_output_limit   			= 200.0f * _2PI;
+	MotorControl.current_bandwidth		= 200.0f;
+	MotorControl.motor_phase_resistance	= 0.0f;
+	MotorControl.motor_d_inductance		= 0.0f;
+	MotorControl.motor_q_inductance		= 0.0f;
+	MotorControl.motor_flux				= 0.0f;
+	MotorControl.calib_current 			= 5.0f;
+	MotorControl.current_output_limit 	= 5.0f;
 	MotorControl.speedAcc      			= 50.0f * _2PI;
 	MotorControl.speedDec      			= 50.0f * _2PI;
 	MotorControl.speed_Kp 				= 0.05f;
 	MotorControl.speed_Ki 				= 0.5f;
 	MotorControl.posAcc      			= 10.0f * _2PI;
 	MotorControl.posDec      			= 10.0f * _2PI;
-	MotorControl.pos_maxspeed			= 5.0f * _2PI;
-	MotorControl.pos_Kp 				= 0.05f;
-	MotorControl.pos_Kd 				= 0.5f;
-	//MotorControl.isUseAnticogging		= 0;
-	CANMsg.can_hb_set 					= 500;
+	MotorControl.speed_output_limit   	= 10.0f * _2PI;
+	MotorControl.pos_Kp 				= 0.0f;
+	MotorControl.pos_Kd 				= 0.0f;
+	
+	MotorLimit.max_calib_duty			= 0.3f;
+	MotorLimit.max_phase_resistance 	= 0.5f;
+	MotorLimit.max_phase_inductance 	= 0.002f;
+	MotorLimit.max_flux 				= 0.1f;
+	MotorLimit.max_phase_current 		= 10.0f;
+	MotorLimit.min_vbus 				= 13.0f;
+	MotorLimit.max_vbus 				= 30.0f;
+	MotorLimit.max_speed 				= 300.0f * _2PI;
+	MotorLimit.max_temp 				= 90.0f;
+	MotorLimit.can_hb_timeout 			= 0;
 	
 	MotorControl.ModeNow = Save_Param;
 }
@@ -87,13 +101,22 @@ void Param_Upload(void)
 	InterfaceParam.offset_lut[i + 128] 	  = (float)External_Encoder.offset_lut[i];
 	
 	InterfaceParam.calib_current 		  = MotorControl.calib_current;
-	InterfaceParam.current_output_limit 		  = MotorControl.current_output_limit;	
+	InterfaceParam.current_output_limit   = MotorControl.current_output_limit;	
+	InterfaceParam.limit_max_calib_duty	  = MotorLimit.max_calib_duty;
+	InterfaceParam.limit_max_phase_resistance = MotorLimit.max_phase_resistance;
+	InterfaceParam.limit_max_phase_inductance = MotorLimit.max_phase_inductance;
+	InterfaceParam.limit_max_flux 		  = MotorLimit.max_flux;
+	InterfaceParam.limit_max_phase_current= MotorLimit.max_phase_current;
+	InterfaceParam.current_bandwidth	  = MotorControl.current_bandwidth;
 	InterfaceParam.id_kp 				  = MotorControl.id_Kp;
 	InterfaceParam.id_ki 				  = MotorControl.id_Ki;
 	InterfaceParam.iq_kp 				  = MotorControl.iq_Kp;
 	InterfaceParam.iq_ki 				  = MotorControl.iq_Ki;
 	
-	InterfaceParam.speed_output_limit 			  = MotorControl.speed_output_limit;
+	InterfaceParam.limit_min_vbus 		  = MotorLimit.min_vbus;
+	InterfaceParam.limit_max_vbus 		  = MotorLimit.max_vbus;
+	InterfaceParam.limit_max_speed 		  = MotorLimit.max_speed;
+	InterfaceParam.limit_max_temp 		  = MotorLimit.max_temp;
 	InterfaceParam.speedAcc 			  = MotorControl.speedAcc;
 	InterfaceParam.speedDec 			  = MotorControl.speedDec;
 	InterfaceParam.speed_kp 			  = MotorControl.speed_Kp;
@@ -101,11 +124,11 @@ void Param_Upload(void)
 	
 	InterfaceParam.posAcc				  = MotorControl.posAcc;
 	InterfaceParam.posDec				  = MotorControl.posDec;
-	InterfaceParam.pos_maxspeed			  = MotorControl.pos_maxspeed;
+	InterfaceParam.speed_output_limit 	  = MotorControl.speed_output_limit;
 	InterfaceParam.pos_kp 				  = MotorControl.pos_Kp;
 	InterfaceParam.pos_kd 				  = MotorControl.pos_Kd ;
 	
-	InterfaceParam.can_hb 				  = (float)CANMsg.can_hb_set;
+	InterfaceParam.can_hb_timeout 		  = (float)MotorLimit.can_hb_timeout;
 }
 
 /**
@@ -150,13 +173,22 @@ void Param_Download(void)
 		External_Encoder.offset_lut[i] 		= (int32_t)InterfaceParam.offset_lut[i + 128];
 		
 		MotorControl.calib_current 			= InterfaceParam.calib_current;
-		MotorControl.current_output_limit 			= InterfaceParam.current_output_limit;
+		MotorControl.current_output_limit 	= InterfaceParam.current_output_limit;
+		MotorLimit.max_calib_duty			= InterfaceParam.limit_max_calib_duty;
+		MotorLimit.max_phase_resistance 	= InterfaceParam.limit_max_phase_resistance;
+		MotorLimit.max_phase_inductance 	= InterfaceParam.limit_max_phase_inductance;
+		MotorLimit.max_flux 				= InterfaceParam.limit_max_flux;
+		MotorLimit.max_phase_current 		= InterfaceParam.limit_max_phase_current;
+		MotorControl.current_bandwidth		= InterfaceParam.current_bandwidth;
 		MotorControl.id_Kp 					= InterfaceParam.id_kp;
 		MotorControl.id_Ki 					= InterfaceParam.id_ki;
 		MotorControl.iq_Kp 					= InterfaceParam.iq_kp;
 		MotorControl.iq_Ki 					= InterfaceParam.iq_ki;
 
-		MotorControl.speed_output_limit   			= InterfaceParam.speed_output_limit;
+		MotorLimit.min_vbus 				= InterfaceParam.limit_min_vbus;
+		MotorLimit.max_vbus 				= InterfaceParam.limit_max_vbus;
+		MotorLimit.max_speed 				= InterfaceParam.limit_max_speed;
+		MotorLimit.max_temp 				= InterfaceParam.limit_max_temp;
 		MotorControl.speedAcc      			= InterfaceParam.speedAcc;
 		MotorControl.speedDec      			= InterfaceParam.speedDec;
 		MotorControl.speed_Kp 				= InterfaceParam.speed_kp;
@@ -164,10 +196,10 @@ void Param_Download(void)
 		
 		MotorControl.posAcc					= InterfaceParam.posAcc;
 		MotorControl.posDec					= InterfaceParam.posDec;
-		MotorControl.pos_maxspeed			= InterfaceParam.pos_maxspeed;
+		MotorControl.speed_output_limit   	= InterfaceParam.speed_output_limit;
 		MotorControl.pos_Kp 				= InterfaceParam.pos_kp;
 		MotorControl.pos_Kd 				= InterfaceParam.pos_kd;
 			
-		CANMsg.can_hb_set 					= (int32_t)InterfaceParam.can_hb;
+		MotorLimit.can_hb_timeout 			= (int32_t)InterfaceParam.can_hb_timeout;
 	}
 }

@@ -15,7 +15,7 @@ void Task_LED_ModeSetting(void)
 	{
 		/*tolerant when writing paramters to flash*/
 		if(MotorControl.ModeNow != Save_Param && MotorControl.ModeNow != Default_Param)
-			MotorControl.ModeNow = Motor_Disable;
+			Set_ModeNow(Motor_Disable);
 		
 		LED_SetState(1, (uint8_t)MotorControl.ErrorNow);
 	}
@@ -100,19 +100,25 @@ void Task_USB_RxLoop(void)
 void Task_USB_TxLoop(void)
 {
 	uint32_t usb_tx_event = USB_TX_EVT_NONE;
-	BaseType_t event_received = xQueueReceive(USB_TxEvent_QueueHandle, &usb_tx_event, portMAX_DELAY);
+	BaseType_t event_received = xQueueReceive(USB_TxEvent_QueueHandle, &usb_tx_event, 0U);
 
 	if(event_received == pdPASS)
 	{
-		if(usb_tx_event == USB_TX_EVT_PARAM_READ_RESP)
-		{
-			USB_SendPendingParamReadResponse();
-		}
-		else if(usb_tx_event == USB_TX_EVT_ENTER_BOOT)
+		if(usb_tx_event == USB_TX_EVT_ENTER_BOOT)
 		{
 			USB_EnterBootloader();
 		}
 	}
+
+	if(Return_Mode_Error_Change())
+	{
+		if(USB_SendStatusEvent((uint8_t)MotorControl.ModeNow, (uint8_t)MotorControl.ErrorNow))
+			Clear_Mode_Error_Change();
+		return;
+	}
+
+	if(!USB_TxTaskService())
+		osDelay(1);
 }
 
 void Task_Board_Init(void)

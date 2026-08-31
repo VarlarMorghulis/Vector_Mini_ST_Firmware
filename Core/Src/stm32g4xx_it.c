@@ -42,17 +42,6 @@
 
 /* Private variables ---------------------------------------------------------*/
 /* USER CODE BEGIN PV */
-volatile uint32_t g_hardfault_cfsr;
-volatile uint32_t g_hardfault_hfsr;
-volatile uint32_t g_hardfault_dfsr;
-volatile uint32_t g_hardfault_afsr;
-volatile uint32_t g_hardfault_mmfar;
-volatile uint32_t g_hardfault_bfar;
-volatile uint32_t g_hardfault_msp;
-volatile uint32_t g_hardfault_psp;
-volatile uint32_t g_hardfault_msp_pc;
-volatile uint32_t g_hardfault_psp_pc;
-
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -104,20 +93,6 @@ void NMI_Handler(void)
 void HardFault_Handler(void)
 {
   /* USER CODE BEGIN HardFault_IRQn 0 */
-  uint32_t *msp = (uint32_t *)__get_MSP();
-  uint32_t *psp = (uint32_t *)__get_PSP();
-
-  g_hardfault_cfsr = SCB->CFSR;
-  g_hardfault_hfsr = SCB->HFSR;
-  g_hardfault_dfsr = SCB->DFSR;
-  g_hardfault_afsr = SCB->AFSR;
-  g_hardfault_mmfar = SCB->MMFAR;
-  g_hardfault_bfar = SCB->BFAR;
-  g_hardfault_msp = (uint32_t)msp;
-  g_hardfault_psp = (uint32_t)psp;
-  g_hardfault_msp_pc = (msp != 0U) ? msp[6] : 0U;
-  g_hardfault_psp_pc = (psp != 0U) ? psp[6] : 0U;
-
   /* USER CODE END HardFault_IRQn 0 */
   while (1)
   {
@@ -319,10 +294,6 @@ void TIM6_DAC_IRQHandler(void)
 }
 
 /* USER CODE BEGIN 1 */
-volatile uint32_t FOC_StartCycle;
-volatile uint32_t FOC_Cycle;
-volatile uint64_t FOC_TimeNs;
-volatile uint64_t FOC_TimeUs;
 /**
    * @brief  ADCIRQHandler, deal with FOC related tasks
 			 Interrupt frequency: 20kHz
@@ -333,11 +304,7 @@ void HAL_ADCEx_InjectedConvCpltCallback(ADC_HandleTypeDef *hadc)
 {
 	if(hadc == &hadc2)
 	{		
-		FOC_StartCycle = DWT_GetCycle();
 		FOC20kHzIRQHandler();
-		FOC_Cycle = DWT_GetElapsedCycle(FOC_StartCycle);
-		FOC_TimeNs = DWT_CycleToNs(FOC_Cycle);
-		FOC_TimeUs = DWT_CycleToUs(FOC_Cycle);
 	}
 }
 

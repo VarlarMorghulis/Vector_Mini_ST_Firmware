@@ -45,13 +45,7 @@
 
 /* Private variables ---------------------------------------------------------*/
 /* USER CODE BEGIN Variables */
-extern volatile uint32_t g_app_boot_stage;
-osThreadId UART_RxHandle;
-osThreadId UART_TxHandle;
-osMessageQId UART_TxEvent_QueueHandle;
-osSemaphoreId UART_TxDone_SemaphoreHandle;
 StreamBufferHandle_t UART_RxStreamBufferHandle;
-osThreadId USB_RxHandle;
 StreamBufferHandle_t USB_RxStreamBufferHandle;
 
 /* USER CODE END Variables */
@@ -65,16 +59,19 @@ osThreadId Encoder_ServiceHandle;
 osThreadId CAN_ServiceHandle;
 osThreadId CAN_MessageHandle;
 osThreadId USB_TxHandle;
+osThreadId UART_RxHandle;
+osThreadId UART_TxHandle;
+osThreadId USB_RxHandle;
+osThreadId USB_SafetyHandle;
 osMessageQId CANMsg_QueueHandle;
 osMessageQId USB_TxEvent_QueueHandle;
+osMessageQId UART_TxEvent_QueueHandle;
+osMessageQId USB_ControlTxQueueHandle;
+osSemaphoreId UART_TxDone_SemaphoreHandle;
 osSemaphoreId USB_TxDone_SemaphoreHandle;
 
 /* Private function prototypes -----------------------------------------------*/
 /* USER CODE BEGIN FunctionPrototypes */
-void Task_UART_Rx(void const * argument);
-void Task_UART_Tx(void const * argument);
-void Task_USB_Rx(void const * argument);
-
 /* USER CODE END FunctionPrototypes */
 
 void StartDefaultTask(void const * argument);
@@ -87,6 +84,10 @@ void Task_Encoder_Service(void const * argument);
 void Task_CAN_Service(void const * argument);
 void Task_CAN_Message(void const * argument);
 void Task_USB_Tx(void const * argument);
+extern void Task_UART_Rx(void const * argument);
+extern void Task_UART_Tx(void const * argument);
+extern void Task_USB_Rx(void const * argument);
+extern void USB_DisconnectSafetyTask(void const * argument);
 
 void MX_FREERTOS_Init(void); /* (MISRA C 2004 rule 8.1) */
 
@@ -105,6 +106,10 @@ void MX_FREERTOS_Init(void) {
   /* USER CODE END RTOS_MUTEX */
 
   /* Create the semaphores(s) */
+  /* definition and creation of UART_TxDone_Semaphore */
+  osSemaphoreDef(UART_TxDone_Semaphore);
+  UART_TxDone_SemaphoreHandle = osSemaphoreCreate(osSemaphore(UART_TxDone_Semaphore), 1);
+
   /* definition and creation of USB_TxDone_Semaphore */
   osSemaphoreDef(USB_TxDone_Semaphore);
   USB_TxDone_SemaphoreHandle = osSemaphoreCreate(osSemaphore(USB_TxDone_Semaphore), 1);
@@ -112,8 +117,6 @@ void MX_FREERTOS_Init(void) {
   /* USER CODE BEGIN RTOS_SEMAPHORES */
   osSemaphoreWait(USB_TxDone_SemaphoreHandle, 0);
 
-  osSemaphoreDef(UART_TxDone_Semaphore);
-  UART_TxDone_SemaphoreHandle = osSemaphoreCreate(osSemaphore(UART_TxDone_Semaphore), 1);
   osSemaphoreWait(UART_TxDone_SemaphoreHandle, 0);
   /* USER CODE END RTOS_SEMAPHORES */
 
@@ -130,9 +133,15 @@ void MX_FREERTOS_Init(void) {
   osMessageQDef(USB_TxEvent_Queue, 8, uint32_t);
   USB_TxEvent_QueueHandle = osMessageCreate(osMessageQ(USB_TxEvent_Queue), NULL);
 
-  /* USER CODE BEGIN RTOS_QUEUES */
+  /* definition and creation of UART_TxEvent_Queue */
   osMessageQDef(UART_TxEvent_Queue, 8, uint32_t);
   UART_TxEvent_QueueHandle = osMessageCreate(osMessageQ(UART_TxEvent_Queue), NULL);
+
+  /* definition and creation of USB_ControlTxQueue */
+  osMessageQDef(USB_ControlTxQueue, 16, USBControlFrame_TypeDef);
+  USB_ControlTxQueueHandle = osMessageCreate(osMessageQ(USB_ControlTxQueue), NULL);
+
+  /* USER CODE BEGIN RTOS_QUEUES */
   UART_RxStreamBufferHandle = xStreamBufferCreate(128, 1);
   USB_RxStreamBufferHandle = xStreamBufferCreate(512, 1);
   /* USER CODE END RTOS_QUEUES */
@@ -175,18 +184,26 @@ void MX_FREERTOS_Init(void) {
   CAN_MessageHandle = osThreadCreate(osThread(CAN_Message), NULL);
 
   /* definition and creation of USB_Tx */
-  osThreadDef(USB_Tx, Task_USB_Tx, osPriorityAboveNormal, 0, 128);
+  osThreadDef(USB_Tx, Task_USB_Tx, osPriorityAboveNormal, 0, 192);
   USB_TxHandle = osThreadCreate(osThread(USB_Tx), NULL);
 
-  /* USER CODE BEGIN RTOS_THREADS */
-  osThreadDef(UART_Rx, Task_UART_Rx, osPriorityAboveNormal, 0, 128);
+  /* definition and creation of UART_Rx */
+  osThreadDef(UART_Rx, Task_UART_Rx, osPriorityAboveNormal, 0, 160);
   UART_RxHandle = osThreadCreate(osThread(UART_Rx), NULL);
 
+  /* definition and creation of UART_Tx */
   osThreadDef(UART_Tx, Task_UART_Tx, osPriorityAboveNormal, 0, 128);
   UART_TxHandle = osThreadCreate(osThread(UART_Tx), NULL);
 
-  osThreadDef(USB_Rx, Task_USB_Rx, osPriorityAboveNormal, 0, 128);
+  /* definition and creation of USB_Rx */
+  osThreadDef(USB_Rx, Task_USB_Rx, osPriorityAboveNormal, 0, 192);
   USB_RxHandle = osThreadCreate(osThread(USB_Rx), NULL);
+
+  /* definition and creation of USB_Safety */
+  osThreadDef(USB_Safety, USB_DisconnectSafetyTask, osPriorityAboveNormal, 0, 128);
+  USB_SafetyHandle = osThreadCreate(osThread(USB_Safety), NULL);
+
+  /* USER CODE BEGIN RTOS_THREADS */
   /* USER CODE END RTOS_THREADS */
 
 }

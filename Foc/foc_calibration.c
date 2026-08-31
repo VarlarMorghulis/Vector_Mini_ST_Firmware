@@ -9,12 +9,14 @@
 
 int *p_error_arr = NULL;
 
-CalibStep_TyepeDef CalibStep = CS_NULL;
+volatile CalibStep_TyepeDef CalibStep = CS_NULL;
 
 extern MotorControl_TypeDef MotorControl;
+extern MotorLimit_TypeDef MotorLimit;
 
 static volatile bool encoder_calib_start_requested;
 static volatile bool encoder_calib_release_requested;
+static volatile bool encoder_calib_abort_requested;
 
 /**
 	* @brief  Request encoder calibration buffer allocation in task context
@@ -22,6 +24,7 @@ static volatile bool encoder_calib_release_requested;
 void Calib_Encoder_RequestStart(void)
 {
 	encoder_calib_release_requested = false;
+	encoder_calib_abort_requested = false;
 	encoder_calib_start_requested = true;
 	CalibStep = CS_ENCODER_START;
 	Set_ModeNow(Calib_EncoderOffset);
@@ -36,10 +39,38 @@ void Calib_Encoder_RequestRelease(void)
 }
 
 /**
+	* @brief Abort any in-progress calibration and reset its secondary state machine
+ **/
+void Calib_Abort(void)
+{
+	/* The buffer itself is released by Calib_Encoder_Service() in task context. */
+	CalibStep = CS_NULL;
+	encoder_calib_start_requested = false;
+	encoder_calib_release_requested = false;
+	encoder_calib_abort_requested = true;
+}
+
+/**
 	* @brief  Allocate and release encoder calibration buffer outside FOC IRQ
  **/
 void Calib_Encoder_Service(void)
 {
+	if(encoder_calib_abort_requested == true)
+	{
+		encoder_calib_abort_requested = false;
+		encoder_calib_start_requested = false;
+		encoder_calib_release_requested = false;
+
+		if(p_error_arr != NULL)
+		{
+			vPortFree(p_error_arr);
+			p_error_arr = NULL;
+		}
+
+		CalibStep = CS_NULL;
+		return;
+	}
+
 	if(encoder_calib_release_requested == true)
 	{
 		encoder_calib_release_requested = false;
@@ -50,7 +81,12 @@ void Calib_Encoder_Service(void)
 			uint32_t buffer_size = sample_num * sizeof(int);
 
 			p_error_arr = pvPortMalloc(buffer_size);
-
+			if(p_error_arr == NULL)
+			{
+				CalibStep = CS_NULL;
+				Set_ErrorNow(Encoder_Error);
+				return;
+			}
 			memset(p_error_arr, 0, buffer_size);
 			CalibStep = CS_ENCODER_CW_LOOP;
 		}
@@ -67,7 +103,7 @@ void Calib_Encoder_Service(void)
     * @param  *FOC: FOC struct pointer
     * @param  *MotorControl: MotorControl struct pointer
  **/
-void Task_Calib_R_L_Flux(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl)
+void Task_Calib_R_L_Flux(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, MotorLimit_TypeDef *MotorLimit)
 {
 	static int loop_count;
 
@@ -88,7 +124,6 @@ void Task_Calib_R_L_Flux(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl)
 	/*Flux*/
 	static uint32_t Flux_count;
 	static bool reach_max_duty = false;
-	static const float MAX_DUTY = 0.3f;
 	static float theta_e_flux;
 	static float we_flux;
 	static float voltage_norm,current_norm;
@@ -134,9 +169,9 @@ void Task_Calib_R_L_Flux(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl)
 			B_offset_sum = 0;
 			C_offset_sum = 0;
 
-			if(MotorControl->A_Offset < 2018 || MotorControl->A_Offset > 2078 ||
-			   MotorControl->B_Offset < 2018 || MotorControl->B_Offset > 2078 ||
-			   MotorControl->C_Offset < 2018 || MotorControl->C_Offset > 2078	)
+			if(MotorControl->A_Offset < 1948 || MotorControl->A_Offset > 2148 ||
+			   MotorControl->B_Offset < 1948 || MotorControl->B_Offset > 2148 ||
+			   MotorControl->C_Offset < 1948 || MotorControl->C_Offset > 2148	)
 			{
 				Set_ErrorNow(CurrentOffset_Error);
 				CalibStep = CS_NULL;
@@ -308,15 +343,15 @@ void Task_Calib_R_L_Flux(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl)
 			R_current[1] = 0.0f;
 		    R_current[2] = 0.0f;
 
-			if(MotorControl->motor_phase_resistance > 0.5f)
+			if(MotorControl->motor_phase_resistance > MotorLimit->max_phase_resistance)
 			{
 				Set_ErrorNow(Large_Phase_Resistance);
 				CalibStep = CS_NULL;
 			}
 			else
 			{
-				MotorControl->id_Ki = MotorControl->motor_phase_resistance * 200.0f;
-				MotorControl->iq_Ki = MotorControl->motor_phase_resistance * 200.0f;
+				MotorControl->id_Ki = MotorControl->motor_phase_resistance * MotorControl->current_bandwidth;
+				MotorControl->iq_Ki = MotorControl->motor_phase_resistance * MotorControl->current_bandwidth;
 
 				CalibStep = CS_MOTOR_L_START;
 			}
@@ -418,15 +453,16 @@ void Task_Calib_R_L_Flux(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl)
 
 			loop_count = 0;
 
-			if(MotorControl->motor_d_inductance > 0.0005f || MotorControl->motor_q_inductance > 0.0005f)
+			if(MotorControl->motor_d_inductance > MotorLimit->max_phase_inductance  || 
+			   MotorControl->motor_q_inductance > MotorLimit->max_phase_inductance)
 			{
 				Set_ErrorNow(Large_Phase_Inductance);
 				CalibStep = CS_NULL;
 			}
 			else
 			{
-				MotorControl->id_Kp = MotorControl->motor_d_inductance * 200.0f;
-				MotorControl->iq_Kp = MotorControl->motor_q_inductance * 200.0f;
+				MotorControl->id_Kp = MotorControl->motor_d_inductance * MotorControl->current_bandwidth;
+				MotorControl->iq_Kp = MotorControl->motor_q_inductance * MotorControl->current_bandwidth;
 				CalibStep = CS_MOTOR_FLUX_START;
 				PWM_TurnOnHighSides();
 			}
@@ -459,7 +495,7 @@ void Task_Calib_R_L_Flux(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl)
 			Park_Transform(FOC->Ialpha, FOC->Ibeta, theta_e_flux, &FOC->Id, &FOC->Iq);
 			FOC->mod_hfi_uinj = 0.0f;
 			
-			if(fast_abs(FOC->duty) < MAX_DUTY && reach_max_duty == false)
+			if(fast_abs(FOC->duty) < MotorLimit->max_calib_duty && reach_max_duty == false)
 			{
 				we_flux += 0.01f;
 			}
@@ -495,13 +531,24 @@ void Task_Calib_R_L_Flux(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl)
 		case CS_MOTOR_FLUX_END:
 		{
 			float L = (MotorControl->motor_d_inductance + MotorControl->motor_q_inductance) * 0.5f;
+			
+			float flux = (voltage_norm - MotorControl->motor_phase_resistance * current_norm) / we_flux - L * current_norm;
+			
 
-			MotorControl->motor_flux = (voltage_norm - MotorControl->motor_phase_resistance * current_norm) / we_flux - L * current_norm;
-
+			if(MotorControl->motor_flux > MotorLimit->max_flux)
+			{
+				Set_ErrorNow(Large_Flux);
+			}
+			else
+			{
+				MotorControl->motor_flux = flux;
+				PWM_TurnOnHighSides();
+				Set_ModeNow(Save_Param);
+			}
+			
 			loop_count = 0;
 			CalibStep = CS_NULL;
-
-			Set_ModeNow(Save_Param);
+			
 		}
 		break;
 

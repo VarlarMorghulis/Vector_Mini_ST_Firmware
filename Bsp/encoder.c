@@ -26,7 +26,6 @@ void Encoder_ParamInit(Encoder_TypeDef *Encoder)
     Encoder->theta_elec          = 0;
     Encoder->vel_elec            = 0;
     Encoder->interpolation       = 0;
-
     int   encoder_pll_bw   	   		= 2000;
     float bandwidth            		= fast_min(encoder_pll_bw, 0.25f * PWM_TIM_FREQ);
     Encoder->pll_kp         		= 2.0f * bandwidth;           
@@ -112,7 +111,7 @@ static void SPI2_MOSI_Restore_AF(void)
   * @param  tx_data: 16-bit data to transmit
   * @retval 16-bit received data
   */
-static uint16_t SPI_Reg_TxRx16(SPI_TypeDef *SPIx, uint16_t tx_data)
+static bool SPI_Reg_TxRx16(SPI_TypeDef *SPIx, uint16_t tx_data, uint16_t *rx_data)
 {
 	uint32_t spin;
 
@@ -128,12 +127,17 @@ static uint16_t SPI_Reg_TxRx16(SPI_TypeDef *SPIx, uint16_t tx_data)
 		(void)*(__IO uint16_t *)&SPIx->DR;
 		(void)SPIx->SR;
 	}
+	else if(SPIx->SR & SPI_FLAG_RXNE)
+	{
+		/* Discard a word completed after a previous timeout. */
+		(void)*(__IO uint16_t *)&SPIx->DR;
+	}
 
 	/* Wait for TXE flag with timeout */
 	spin = 0U;
 	while (!(SPIx->SR & SPI_FLAG_TXE))
 	{
-		if (++spin > ENC_SPI_XFER_SPIN_MAX) break;
+		if (++spin > ENC_SPI_XFER_SPIN_MAX) return false;
 	}
 
 	/* Write tx data to DR to start transfer */
@@ -143,21 +147,31 @@ static uint16_t SPI_Reg_TxRx16(SPI_TypeDef *SPIx, uint16_t tx_data)
 	spin = 0U;
 	while (!(SPIx->SR & SPI_FLAG_RXNE))
 	{
-		if (++spin > ENC_SPI_XFER_SPIN_MAX) break;
+		if (++spin > ENC_SPI_XFER_SPIN_MAX) return false;
 	}
 
 	/* Read rx data from DR */
-	return *(__IO uint16_t *)&SPIx->DR;
+	*rx_data = *(__IO uint16_t *)&SPIx->DR;
+
+	/* Do not release chip select while the SPI shift register is still busy. */
+	spin = 0U;
+	while (SPIx->SR & SPI_FLAG_BSY)
+	{
+		if (++spin > ENC_SPI_XFER_SPIN_MAX) return false;
+	}
+
+	return true;
 }
 
 /**
 	* @brief  Read raw data of TLE5012B encoder
     * @retval Raw data of mechanical angle (0-32767)
  **/
-uint16_t ReadTLE5012B_Raw(Encoder_Source source)
+static bool ReadTLE5012B_Checked(Encoder_Source source, uint16_t *angle)
 {
 	uint16_t data_t[2] = {0x8021, 0x0000};
-	uint16_t data_r[2];
+	uint16_t data_r[2] = {0U, 0U};
+	bool ok = false;
 
 	// /*HAL method, less efficient*/
 	// if(source == ON_BOARD)
@@ -181,40 +195,52 @@ uint16_t ReadTLE5012B_Raw(Encoder_Source source)
 	{
 		BRD_ENC_CS_ENABLE;
 		/* Send command word, discard rx */
-		SPI_Reg_TxRx16(BRD_ENC_SPI, data_t[0]);
-		/* MOSI to HiZ for half-duplex rx */
-		SPI2_MOSI_HiZ();
-		/* Send dummy, receive angle data */
-		data_r[1] = SPI_Reg_TxRx16(BRD_ENC_SPI, data_t[1]);
-		/* Restore MOSI AF */
-		SPI2_MOSI_Restore_AF();
+		ok = SPI_Reg_TxRx16(BRD_ENC_SPI, data_t[0], &data_r[0]);
+		if(ok)
+		{
+			/* MOSI to HiZ for half-duplex rx */
+			SPI2_MOSI_HiZ();
+			/* Send dummy, receive angle data */
+			ok = SPI_Reg_TxRx16(BRD_ENC_SPI, data_t[1], &data_r[1]);
+			/* Restore MOSI AF */
+			SPI2_MOSI_Restore_AF();
+		}
 		BRD_ENC_CS_DISABLE;
 	}
 	else if(source == EXTERNAL)
 	{
 		EXT_ENC_CS_ENABLE;
 		/* Full-duplex: tx cmd + tx dummy, rx dummy + rx angle */
-		data_r[0] = SPI_Reg_TxRx16(EXT_ENC_SPI, data_t[0]);
-		data_r[1] = SPI_Reg_TxRx16(EXT_ENC_SPI, data_t[1]);
+		ok = SPI_Reg_TxRx16(EXT_ENC_SPI, data_t[0], &data_r[0]);
+		if(ok)
+			ok = SPI_Reg_TxRx16(EXT_ENC_SPI, data_t[1], &data_r[1]);
 		EXT_ENC_CS_DISABLE;
 	}
 
-	return (data_r[1] & 0x7FFF);
+	if(ok && angle != NULL)
+		*angle = (data_r[1] & 0x7FFF);
+	return ok;
+}
+
+uint16_t ReadTLE5012B_Raw(Encoder_Source source)
+{
+	uint16_t angle = 0U;
+	(void)ReadTLE5012B_Checked(source, &angle);
+	return angle;
 }
 
 /**
 	* @brief  Read raw data of MT6816 encoder
     * @retval Raw data of mechanical angle (0-16383)
  **/
-uint16_t ReadMT6816_Raw(Encoder_Source source)
+static bool ReadMT6816_Checked(Encoder_Source source, uint16_t *angle)
 {
-	uint16_t sample_data;		
+	uint16_t sample_data = 0U;
 
-	uint8_t pc_flag;	
-	uint16_t angle = 0;
+	uint8_t pc_flag = 0U;
 	
 	uint16_t data_t[2];
-	uint16_t data_r[2];
+	uint16_t data_r[2] = {0U, 0U};
 	uint8_t h_count;
 	
 	data_t[0] = (0x80 | 0x03) << 8;
@@ -222,25 +248,33 @@ uint16_t ReadMT6816_Raw(Encoder_Source source)
 	
 	for(uint8_t i = 0; i < 3; i++)
 	{
-		// /*HAL method, less efficient*/
-		// if(source == EXTERNAL)
-		// {
-		// 	EXT_ENC_CS_ENABLE;
-		// 	HAL_SPI_TransmitReceive(&ext_enc_spi, (uint8_t*)&data_t[0], (uint8_t*)&data_r[0], 1, 0x10);
-		// 	EXT_ENC_CS_DISABLE;
-		// 	EXT_ENC_CS_ENABLE;
-		// 	HAL_SPI_TransmitReceive(&ext_enc_spi, (uint8_t*)&data_t[1], (uint8_t*)&data_r[1], 1, 0x10);
-		// 	EXT_ENC_CS_DISABLE;
-		// }
+		 /*HAL method, less efficient*/
+//		if(source == EXTERNAL)
+//		{
+//			EXT_ENC_CS_ENABLE;
+//		 	HAL_SPI_TransmitReceive(&ext_enc_spi, (uint8_t*)&data_t[0], (uint8_t*)&data_r[0], 1, 0x10);
+//		 	EXT_ENC_CS_DISABLE;
+//		 	EXT_ENC_CS_ENABLE;
+//		 	HAL_SPI_TransmitReceive(&ext_enc_spi, (uint8_t*)&data_t[1], (uint8_t*)&data_r[1], 1, 0x10);
+//		 	EXT_ENC_CS_DISABLE;
+//		}
 
 		/* Register-level SPI, faster */
 		if(source == EXTERNAL)
 		{
 			EXT_ENC_CS_ENABLE;
-			data_r[0] = SPI_Reg_TxRx16(EXT_ENC_SPI, data_t[0]);
+			if(!SPI_Reg_TxRx16(EXT_ENC_SPI, data_t[0], &data_r[0]))
+			{
+				EXT_ENC_CS_DISABLE;
+				continue;
+			}
 			EXT_ENC_CS_DISABLE;
 			EXT_ENC_CS_ENABLE;
-			data_r[1] = SPI_Reg_TxRx16(EXT_ENC_SPI, data_t[1]);
+			if(!SPI_Reg_TxRx16(EXT_ENC_SPI, data_t[1], &data_r[1]))
+			{
+				EXT_ENC_CS_DISABLE;
+				continue;
+			}
 			EXT_ENC_CS_DISABLE;
 		}
 		
@@ -260,11 +294,15 @@ uint16_t ReadMT6816_Raw(Encoder_Source source)
 			break;
 		}
 	}
-	if(pc_flag)
-	{
-		angle = sample_data >> 2;
-	}
-	
+	if(pc_flag && angle != NULL)
+		*angle = sample_data >> 2;
+	return pc_flag != 0U;
+}
+
+uint16_t ReadMT6816_Raw(Encoder_Source source)
+{
+	uint16_t angle = 0U;
+	(void)ReadMT6816_Checked(source, &angle);
 	return angle;
 }
 
@@ -273,10 +311,11 @@ uint16_t ReadMT6816_Raw(Encoder_Source source)
     * @param  Reg: Register address 
     * @retval Raw data of mechanical angle (0-16383)
  **/
-uint16_t ReadMT6701_Raw(Encoder_Source source)
+static bool ReadMT6701_Checked(Encoder_Source source, uint16_t *angle)
 {
 	uint16_t data_t;
-	uint16_t data_r;
+	uint16_t data_r = 0U;
+	bool ok = false;
 	
 	data_t = 0x0000;
 	
@@ -292,36 +331,51 @@ uint16_t ReadMT6701_Raw(Encoder_Source source)
 	if(source == EXTERNAL)
 	{
 		EXT_ENC_CS_ENABLE;
-		data_r = SPI_Reg_TxRx16(EXT_ENC_SPI, data_t);
+		ok = SPI_Reg_TxRx16(EXT_ENC_SPI, data_t, &data_r);
 		EXT_ENC_CS_DISABLE;
 	}
 	
-	return (data_r & 0xFFFC) >> 2;
+	if(ok && angle != NULL)
+		*angle = (data_r & 0xFFFC) >> 2;
+	return ok;
+}
+
+uint16_t ReadMT6701_Raw(Encoder_Source source)
+{
+	uint16_t angle = 0U;
+	(void)ReadMT6701_Checked(source, &angle);
+	return angle;
 }
 
 /**
 	* @brief  Read raw data of encoder
     * @retval Raw data of mechanical angle
  **/
-uint16_t ReadSPIEncoder_Raw(Encoder_TypeDef *Encoder)
+static bool ReadSPIEncoder_Checked(Encoder_TypeDef *Encoder, uint16_t *encoder_raw)
 {
-	uint16_t encoder_raw;
+	if(Encoder == NULL || encoder_raw == NULL)
+		return false;
+
 	switch(Encoder->type)
 	{
 		case TLE5012B:
-			encoder_raw = ReadTLE5012B_Raw(Encoder->source);
-		break;
+			return ReadTLE5012B_Checked(Encoder->source, encoder_raw);
 		
 		case MT6816:
-			encoder_raw = ReadMT6816_Raw(Encoder->source);
-		break;
+			return ReadMT6816_Checked(Encoder->source, encoder_raw);
 		
 		case MT6701:
-			encoder_raw = ReadMT6701_Raw(Encoder->source);
-		break;
+			return ReadMT6701_Checked(Encoder->source, encoder_raw);
 		
-		default:break;
+		default:
+			return false;
 	}
+}
+
+uint16_t ReadSPIEncoder_Raw(Encoder_TypeDef *Encoder)
+{
+	uint16_t encoder_raw = 0U;
+	(void)ReadSPIEncoder_Checked(Encoder, &encoder_raw);
 	return encoder_raw;
 }
 
@@ -334,14 +388,43 @@ uint16_t ReadSPIEncoder_Raw(Encoder_TypeDef *Encoder)
  **/
 void Encoder_Update(MotorControl_TypeDef *MotorControl, Encoder_TypeDef *Encoder)
 {
+	uint16_t raw_sample;
+	int off_bit;
+	int off_1;
+	int off_2;
+	int off_interp;
+	int count;
+	int delta_count;
+
 	if(Encoder->enable == ENCODER_DISABLE)
 		return;
-	
-	if(Encoder->dir == +1)
-		Encoder->raw = ReadSPIEncoder_Raw(Encoder);
-	else if(Encoder->dir == -1)
-		Encoder->raw = Encoder->cpr - ReadSPIEncoder_Raw(Encoder);
-	
+	if(!ReadSPIEncoder_Checked(Encoder, &raw_sample))
+		return;
+	if(Encoder->dir == -1)
+		raw_sample = (raw_sample == 0U) ? 0U : (uint16_t)(Encoder->cpr - raw_sample);
+
+	/* Linearization is calculated on the candidate sample before it is committed. */
+	off_bit = Encoder->resolution - 7;
+	off_1 = Encoder->offset_lut[raw_sample >> off_bit];
+	off_2 = Encoder->offset_lut[((raw_sample >> off_bit) + 1U) % 128U];
+	off_interp = off_1
+				 + ((off_2 - off_1) * (raw_sample - ((raw_sample >> off_bit) << off_bit))
+				 >> off_bit);
+	count = (int)raw_sample - off_interp;
+	while(count >= Encoder->cpr)
+		count -= Encoder->cpr;
+	while(count < 0)
+		count += Encoder->cpr;
+
+	delta_count = count - Encoder->count_in_cpr_prev;
+	while(delta_count > +(Encoder->cpr >> 1))
+		delta_count -= Encoder->cpr;
+	while(delta_count < -(Encoder->cpr >> 1))
+		delta_count += Encoder->cpr;
+	Encoder->raw = raw_sample;
+	Encoder->count_in_cpr = count;
+	Encoder->count_in_cpr_prev = count;
+
 	if(Encoder->raw == 0 || Encoder->raw == 1 || Encoder->raw == Encoder->cpr || Encoder->raw == Encoder->cpr - 1)
 	{
 		if(++ Encoder->disconnect_count >= 500)
@@ -358,31 +441,7 @@ void Encoder_Update(MotorControl_TypeDef *MotorControl, Encoder_TypeDef *Encoder
 	{
 		Encoder->disconnect_count = 0;
 	}
-	
-    /* Linearization */
-	int off_bit     = Encoder->resolution - 7;
-    int off_1       = Encoder->offset_lut[(Encoder->raw) >> off_bit];             // lookup table lower entry
-    int off_2       = Encoder->offset_lut[((Encoder->raw >> off_bit) + 1) % 128]; // lookup table higher entry
-    int off_interp  = off_1
-                       + ((off_2 - off_1) * (Encoder->raw - ((Encoder->raw >> off_bit) << off_bit))
-                        >> off_bit); // Interpolate between lookup table entries
-    int count = Encoder->raw - off_interp;
-	
-    /*  Wrap in ENCODER_CPR */
-    while (count > Encoder->cpr)
-        count -= Encoder->cpr;
-    while (count < 0)
-        count += Encoder->cpr;
-    Encoder->count_in_cpr = count;
-	
-    /* Delta count */
-    int delta_count           = Encoder->count_in_cpr - Encoder->count_in_cpr_prev;
-    Encoder->count_in_cpr_prev = Encoder->count_in_cpr;
-    while (delta_count > +(Encoder->cpr >> 1))
-        delta_count -= Encoder->cpr;
-    while (delta_count < -(Encoder->cpr >> 1))
-        delta_count += Encoder->cpr;
-	
+
     /* Add measured delta to encoder count */
     Encoder->shadow_count += delta_count;
 	

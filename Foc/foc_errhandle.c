@@ -11,6 +11,7 @@ extern PID_TypeDef PID_Speed;
 extern PID_TypeDef PID_Position;
 extern ModeNow_TypeDef  ModeLast;
 extern ErrorNow_TypeDef ErrorLast;
+extern CalibStep_TyepeDef CalibStep;
 
 bool is_Mode_Error_Change;
 
@@ -29,6 +30,9 @@ ModeNow_TypeDef Get_ModeNow(void)
  **/
 void Set_ModeNow(ModeNow_TypeDef tModeNow)
 {
+	if(tModeNow == Motor_Disable)
+		Calib_Abort();
+
 	MotorControl.ModeNow = tModeNow;
 }
 
@@ -68,6 +72,8 @@ void Clear_RunningData(void)
 
 	PID_Speed.error		   = 0.0f;
 	PID_Speed.error_sum    = 0.0f;
+	
+	CalibStep = CS_NULL;
 }
 
 /**
@@ -78,12 +84,7 @@ void ModeSwitch_Handle(ModeNow_TypeDef mode_set)
 {
 	if(MotorControl.ModeNow == Motor_Disable && MotorControl.ErrorNow == No_Error)
 	{
-		if(mode_set == Calib_EncoderOffset)
-			Calib_Encoder_RequestStart();
-		else if(mode_set == Motor_Disable)
-			Calib_Encoder_RequestRelease();
-		else
-			MotorControl.ModeNow = mode_set;
+		Set_ModeNow(mode_set);
 	}
 
 	if((MotorControl.ModeNow  == Current_Mode ||
@@ -95,10 +96,12 @@ void ModeSwitch_Handle(ModeNow_TypeDef mode_set)
 	{
 		if(mode_set == Motor_Disable)
 		{
-			if(MotorControl.ModeNow == Calib_EncoderOffset)
-				Calib_Encoder_RequestRelease();
+			if(MotorControl.ModeNow == Current_Mode)
+				MotorControl.iqRef = 0.0f;
+			else if(MotorControl.ModeNow == Speed_Mode)
+				MotorControl.speedRef = 0.0f;
 
-			MotorControl.ModeNow = mode_set;
+			Set_ModeNow(mode_set);
 		}
 	}
 
@@ -107,7 +110,7 @@ void ModeSwitch_Handle(ModeNow_TypeDef mode_set)
 		if(MotorControl.ErrorNow != No_Error)
 		{
 			MotorControl.ErrorNow = No_Error;
-			MotorControl.ModeNow = Motor_Disable;
+			Set_ModeNow(Motor_Disable);
 		}
 	}
 }

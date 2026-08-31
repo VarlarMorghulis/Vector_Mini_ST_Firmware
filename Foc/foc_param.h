@@ -22,6 +22,7 @@ typedef struct
 	float encoder_zero_count[2];
 	float offset_lut[256];
 	
+	float current_bandwidth;
 	float id_kp;
 	float id_ki;
 	float iq_kp;
@@ -31,18 +32,26 @@ typedef struct
 	float speedDec;
 	float speed_kp;
 	float speed_ki;
+	float current_output_limit;
 	
 	float posAcc;
 	float posDec;
-	float pos_maxspeed;
 	float pos_kp;
 	float pos_kd;
+	float speed_output_limit;
 	
 	float calib_current;
-	float current_output_limit;
-	float speed_output_limit;
+	float limit_max_calib_duty;
+	float limit_max_phase_resistance;
+	float limit_max_phase_inductance;
+	float limit_max_flux;
+	float limit_max_phase_current;
+	float limit_min_vbus;
+	float limit_max_vbus;
+	float limit_max_speed;
+	float limit_max_temp;
 
-	float can_hb;
+	float can_hb_timeout;
 	
 	uint32_t magic_word;
 }InterfaceParam_TypeDef;

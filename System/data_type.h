@@ -29,9 +29,11 @@ typedef enum
 	CAN_DisConnect,
 	Large_Phase_Resistance,
 	Large_Phase_Inductance,
+	Large_Flux,
 	Over_Current,
 	Over_Voltage,
 	Under_Voltage,
+	Over_Speed,
 	High_Temprature,
 }ErrorNow_TypeDef;
 
@@ -46,12 +48,7 @@ typedef struct
 	uint16_t A_Offset;
 	uint16_t B_Offset;
 	uint16_t C_Offset;
-	float current_output_limit;
-	float allowed_max_phase_current;
-	
-	float speed_output_limit;
-	float allowed_max_speed;
-	
+
 	int32_t motor_pole_pairs;
 	float motor_phase_resistance;
 	float motor_d_inductance;
@@ -59,12 +56,10 @@ typedef struct
 	float motor_flux;
 
 	float calib_current;
-	float allowed_max_phase_resistance;
-	float allowed_max_phase_inductance;
-	float allowed_max_flux;
 	
 	bool isUseSensorless;
 	
+	float current_bandwidth;
 	float idRef;
 	float id_Kp;
 	float id_Ki;
@@ -79,18 +74,38 @@ typedef struct
 	float speedShadow;
 	float speed_Kp;
 	float speed_Ki;
+	float current_output_limit;
 	
 	bool posTrajUpdated;
 	bool isReachTargetPos;
 	float pos_error_window;
 	float posAcc;
 	float posDec;
-	float pos_maxspeed;
 	float posRef;
 	float posShadow;
 	float pos_Kp;
 	float pos_Kd;
-	
+	float speed_output_limit;
 }MotorControl_TypeDef;
+
+typedef struct
+{
+	float max_calib_duty;
+	float max_phase_resistance;
+	float max_phase_inductance;
+	
+	float max_flux;
+	
+	float max_phase_current;
+	
+	float min_vbus;
+	float max_vbus;
+	
+	float max_speed;
+	
+	float max_temp;
+	
+	uint32_t can_hb_timeout;
+}MotorLimit_TypeDef;
 
 #endif

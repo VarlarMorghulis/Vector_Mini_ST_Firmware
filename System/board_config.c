@@ -13,9 +13,6 @@ void Board_Init(void)
 	/*motor control related parameters initialize*/
 	MotorControl_Init();
 	
-	/*data watchpoint and trace init*/
-	DWT_Init();
-	
 	/*ADC inner calibration*/
 	HAL_ADCEx_Calibration_Start(&hadc1,ADC_SINGLE_ENDED);
 	HAL_ADCEx_Calibration_Start(&hadc2,ADC_SINGLE_ENDED);

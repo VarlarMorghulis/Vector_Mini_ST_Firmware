@@ -3,15 +3,15 @@
 #include "common_inc.h"
 
 MotorControl_TypeDef MotorControl;
+MotorLimit_TypeDef MotorLimit;
 FOC_TypeDef FOC;
 PID_TypeDef PID_Speed;
 Encoder_TypeDef OnBoard_Encoder,External_Encoder;
 Fluxobserver_TypeDef Fluxobserver;
 
-extern osThreadId FlashHandle;
-
 ModeNow_TypeDef  ModeLast  = Motor_Disable;
 ErrorNow_TypeDef ErrorLast = No_Error;
+extern osThreadId FlashHandle;
 
 /**
 	* @brief  Initialize motor control parameters
@@ -27,8 +27,8 @@ void MotorControl_Init(void)
 	
 	MotorControl.posTrajUpdated = true;
 	MotorControl.pos_error_window = 0.001f;
-	MotorControl.pos_Kp = 0.5f;
-	MotorControl.pos_Kd = 0.1f;
+	MotorControl.pos_Kp = 0.0f;
+	MotorControl.pos_Kd = 0.0f;
 }
 
 /**
@@ -56,6 +56,10 @@ void FOC20kHzIRQHandler(void)
 	else
 	{
 		Sensored_StateUpdate(&FOC, &MotorControl, &OnBoard_Encoder, &External_Encoder);
+		if(External_Encoder.vel_mech > MotorLimit.max_speed)
+		{
+			Set_ErrorNow(Over_Speed);
+		}
 	}
 
 	switch(MotorControl.ModeNow)
@@ -77,7 +81,7 @@ void FOC20kHzIRQHandler(void)
 		break;
 		
 		case Calib_Motor_R_L_Flux:
-			Task_Calib_R_L_Flux(&FOC, &MotorControl);
+			Task_Calib_R_L_Flux(&FOC, &MotorControl, &MotorLimit);
 		break;
 		
 		case Calib_EncoderOffset:
@@ -119,4 +123,7 @@ void FOC20kHzIRQHandler(void)
 	
 	MotorControl.ModeNow_f = MotorControl.ModeNow;
 	MotorControl.ErrorNow_f = MotorControl.ErrorNow;
+
+	/* Capture one coherent Vector Link waveform sample every 20 FOC cycles. */
+	USB_StreamCaptureIRQ();
 }
