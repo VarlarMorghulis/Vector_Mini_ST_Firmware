@@ -98,6 +98,86 @@ void Calib_Encoder_Service(void)
 	}
 }
 
+/*L: VESC-style short pulse measurement state (shared with Calib_L_PulseStep)*/
+static float hfi_duty;
+static float hfi_theta;
+static float hfi_prev_proj;
+static float hfi_x_sum;
+static float hfi_x_re2;
+static float hfi_x_im2;
+static float hfi_di_sum;
+static float hfi_ld,hfi_lq,hfi_mean_di;
+static int hfi_ind,hfi_ph;
+
+/**
+	* @brief  One ISR step of the VESC inductance pulse pattern (mcpwm_foc_measure_inductance).
+			Holds +V for two PWM periods, then -V for two, at injection angle hfi_theta,
+			and samples the current rise across the second +V period.
+			The two-period hold is required on this hardware: TIM1 runs center-aligned
+			with RCR=0, so the CCR preload transfers at every valley as well as peak and
+			a single-period pulse is split evenly across two sampled di intervals.
+			Across one sweep hfi_theta covers 2*pi in 32 steps, giving 1/L(θ); bin0 of
+			that buffer is the mean inverse inductance and its 2θ harmonic (bin2) the
+			Ld/Lq split: Ld = 1/(bin0 + 2*|bin2|), Lq = 1/(bin0 - 2*|bin2|).
+	* @param  *FOC: FOC struct pointer
+	* @param  hfi_voltage: pulse voltage amplitude in volts
+	* @retval true when a full 32-angle sweep completed, results in hfi_ld/hfi_lq/hfi_mean_di
+ **/
+static bool Calib_L_PulseStep(FOC_TypeDef *FOC, float hfi_voltage)
+{
+	float proj = FOC->Ialpha * fast_cos(hfi_theta) + FOC->Ibeta * fast_sin(hfi_theta);
+	float di   = proj - hfi_prev_proj;
+	hfi_prev_proj = proj;
+
+	FOC_Voltage(FOC, (hfi_ph < 2) ? hfi_voltage : -hfi_voltage, 0.0f, hfi_theta);
+
+	if(hfi_ph == 2)
+	{
+		hfi_di_sum += di;
+
+		/*di = V*Ts/L of one full pulse; VESC keeps only the rising samples*/
+		if(di > 0.01f)
+		{
+			float x = di / (hfi_voltage * Current_Ts);	/*inverse inductance, VESC: f_zv*di/V*/
+
+			hfi_x_sum += x;
+			hfi_x_re2 += x * fast_cos(2.0f * hfi_theta);
+			hfi_x_im2 -= x * fast_sin(2.0f * hfi_theta);
+		}
+	}
+
+	if(++hfi_ph < 4)
+	{
+		return false;
+	}
+
+	hfi_ph = 0;
+	hfi_theta += _2PI / 32.0f;
+
+	if(++hfi_ind < 32)
+	{
+		return false;
+	}
+
+	float offset	= hfi_x_sum * (1.0f / 32.0f);
+	float re		= hfi_x_re2 * (1.0f / 32.0f);
+	float im		= hfi_x_im2 * (1.0f / 32.0f);
+	float amplitude	= 2.0f * fast_sqrt(re * re + im * im);
+
+	hfi_mean_di = hfi_di_sum * (1.0f / 32.0f);
+	hfi_ld = 1.0f / (offset + amplitude);
+	hfi_lq = 1.0f / (offset - amplitude);
+
+	hfi_ind    = 0;
+	hfi_theta  = 0.0f;
+	hfi_x_sum  = 0.0f;
+	hfi_x_re2  = 0.0f;
+	hfi_x_im2  = 0.0f;
+	hfi_di_sum = 0.0f;
+
+	return true;
+}
+
 /**
 	* @brief  Calibrate Rs Ld Lq Flux
     * @param  *FOC: FOC struct pointer
@@ -106,29 +186,22 @@ void Calib_Encoder_Service(void)
 void Task_Calib_R_L_Flux(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, MotorLimit_TypeDef *MotorLimit)
 {
 	static int loop_count;
+	static float time;
 
     /*R*/
-	static uint32_t R_count;
 	static float duty;
 	static float R_voltage[3];
 	static float R_current[3];
 
-    /*L*/
-	static uint32_t L_count;
-	static float voltage_d,voltage_q;
-    static float L_voltage_pu[20];
-	static float Is;
-	static float Is_testd,Is_testq;
-    static const float we_L = _2PI * 1000.0f;
+    /*L: sweep averaging, local to the state machine*/
+	static float l_sum,lq_diff_sum;
+	static int l_iters;
 
 	/*Flux*/
-	static uint32_t Flux_count;
 	static bool reach_max_duty = false;
 	static float theta_e_flux;
 	static float we_flux;
 	static float voltage_norm,current_norm;
-
-	float time = (float) loop_count * Current_Ts;
 
 	static float A_offset_sum,B_offset_sum,C_offset_sum;
 
@@ -161,9 +234,9 @@ void Task_Calib_R_L_Flux(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, M
 
 		case CS_ADC_OFFSET_END:
 		{
-			MotorControl->A_Offset = (uint16_t)(A_offset_sum / 20000.0f);
-			MotorControl->B_Offset = (uint16_t)(B_offset_sum / 20000.0f);
-			MotorControl->C_Offset = (uint16_t)(C_offset_sum / 20000.0f);
+			MotorControl->A_Offset = (uint16_t)(A_offset_sum / (1.0f / Current_Ts));
+			MotorControl->B_Offset = (uint16_t)(B_offset_sum / (1.0f / Current_Ts));
+			MotorControl->C_Offset = (uint16_t)(C_offset_sum / (1.0f / Current_Ts));
 
 			A_offset_sum = 0;
 			B_offset_sum = 0;
@@ -186,6 +259,7 @@ void Task_Calib_R_L_Flux(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, M
 		case CS_MOTOR_R_START:
 		{
 			loop_count  = 0;
+			time = 0;
 			duty = 0.0f;
 			R_voltage[0] = 0.0f;
 			R_voltage[1] = 0.0f;
@@ -210,6 +284,7 @@ void Task_Calib_R_L_Flux(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, M
 					Set_C_Duty(0.0f);
 
 					loop_count = 0;
+					time = 0;
 				}
 
 				if(duty >= 1)
@@ -217,12 +292,13 @@ void Task_Calib_R_L_Flux(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, M
 					Set_ErrorNow(Large_Phase_Resistance);
 					CalibStep = CS_NULL;
 					loop_count = 0;
+					time = 0;
 				}
 			}
 			/*reach the maximum calib current*/
 			else
 			{
-				if(++R_count <= 20000)
+				if(time < 1.0f)
 				{
 					R_voltage[0] += FOC->Vbus_filt * (duty - 2.0f * (float)(MOS_DEADTIME / PWM_PERIOD));
 					R_current[0] += fast_abs(FOC->Ia);
@@ -230,13 +306,13 @@ void Task_Calib_R_L_Flux(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, M
 
 				else
 				{
-					R_voltage[0] = R_voltage[0] / 20000.0f;
-					R_current[0] = R_current[0] / 20000.0f;
-					R_count = 0;
+					R_voltage[0] = R_voltage[0] / (1.0f / Current_Ts);
+					R_current[0] = R_current[0] / (1.0f / Current_Ts);
 					duty = 0.0f;
 					PWM_TurnOnHighSides();
 					CalibStep = CS_MOTOR_RB_LOOP;
 					loop_count = 0;
+					time = 0;
 				}
 			}
 		}
@@ -254,6 +330,7 @@ void Task_Calib_R_L_Flux(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, M
 					Set_C_Duty(0.0f);
 
 					loop_count = 0;
+					time = 0;
 				}
 
 				if(duty >= 1)
@@ -265,7 +342,7 @@ void Task_Calib_R_L_Flux(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, M
 			}
 			else
 			{
-				if(++R_count <= 20000)
+				if(time < 1.0f)
 				{
 					R_voltage[1] += FOC->Vbus_filt * (duty - 2.0f * (float)(MOS_DEADTIME / PWM_PERIOD));
 					R_current[1] += fast_abs(FOC->Ib);
@@ -273,13 +350,13 @@ void Task_Calib_R_L_Flux(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, M
 
 				else
 				{
-					R_voltage[1] = R_voltage[1] / 20000.0f;
-					R_current[1] = R_current[1] / 20000.0f;
-					R_count = 0;
+					R_voltage[1] = R_voltage[1] / (1.0f / Current_Ts);
+					R_current[1] = R_current[1] / (1.0f / Current_Ts);
 					duty = 0.0f;
 					PWM_TurnOnHighSides();
 					CalibStep = CS_MOTOR_RC_LOOP;
 					loop_count = 0;
+					time = 0;
 				}
 			}
 		}
@@ -297,6 +374,7 @@ void Task_Calib_R_L_Flux(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, M
 					Set_B_Duty(0.0f);
 
 					loop_count = 0;
+					time = 0;
 				}
 
 				if(duty >= 1)
@@ -304,12 +382,13 @@ void Task_Calib_R_L_Flux(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, M
 					Set_ErrorNow(Large_Phase_Resistance);
 					CalibStep = CS_NULL;
 					loop_count = 0;
+					time = 0;
 				}
 
 			}
 			else
 			{
-				if(++R_count <= 20000)
+				if(time < 1.0f)
 				{
 					R_voltage[2] += FOC->Vbus_filt * (duty - 2.0f * (float)(MOS_DEADTIME / PWM_PERIOD));
 					R_current[2] += fast_abs(FOC->Ic);
@@ -317,13 +396,13 @@ void Task_Calib_R_L_Flux(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, M
 
 				else
 				{
-					R_voltage[2] = R_voltage[2] / 20000.0f;
-					R_current[2] = R_current[2] / 20000.0f;
-					R_count = 0;
+					R_voltage[2] = R_voltage[2] / (1.0f / Current_Ts);
+					R_current[2] = R_current[2] / (1.0f / Current_Ts);
 					duty = 0.0f;
 					PWM_TurnOnHighSides();
 					CalibStep = CS_MOTOR_R_END;
 					loop_count = 0;
+					time = 0;
 				}
 			}
 		}
@@ -360,100 +439,78 @@ void Task_Calib_R_L_Flux(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, M
 
 		case CS_MOTOR_L_START:
 		{
-			loop_count  = 0;
-			L_count = 0;
+			/*short all phases so the R-measurement current decays before pulsing*/
+			PWM_TurnOnHighSides();
 
-			float angle = 0;
-			for(int i = 0; i < 20; i++)
+			if(time >= 0.01f)
 			{
-				angle = (float)i / 20.0f;
-				L_voltage_pu[i] = fast_sin(angle);
-			}
+				loop_count    = 0;
+				time          = 0;
 
-			CalibStep = CS_MOTOR_LD_LOOP;
+				hfi_duty      = 0.02f;
+				hfi_theta     = 0.0f;
+				hfi_prev_proj = 0.0f;
+				hfi_ind       = 0;
+				hfi_ph        = 0;
+				hfi_x_sum     = 0.0f;
+				hfi_x_re2     = 0.0f;
+				hfi_x_im2     = 0.0f;
+				hfi_di_sum    = 0.0f;
+				l_sum         = 0.0f;
+				lq_diff_sum   = 0.0f;
+				l_iters       = 0;
+
+				CalibStep = CS_MOTOR_L_DUTY;
+			}
 		}
 		break;
 
-		case CS_MOTOR_LD_LOOP:
+		case CS_MOTOR_L_DUTY:
 		{
-			int i = loop_count % 20;
-
-			Is = fast_sqrt(FOC->Ialpha * FOC->Ialpha + FOC->Ibeta * FOC->Ibeta);
-
-			if(Is < MotorControl->calib_current * 0.5f)
+			if(Calib_L_PulseStep(FOC, hfi_duty * FOC->Vbus_filt * ONE_BY_SQRT_3))
 			{
-				voltage_d += 0.0001f;
-			}
-			else
-			{
-				if(++L_count <= 10000)
+				/*VESC: step the pulse voltage up until the pulse current is reached*/
+				if(hfi_mean_di < MotorControl->calib_current && hfi_duty * 1.5f < 0.5f)
 				{
-					UTILS_LP_FAST(FOC->Ialpha_filt, FOC->Ialpha, 0.2f);
-					UTILS_LP_FAST(FOC->Ibeta_filt, FOC->Ibeta, 0.2f);
-
-					Is_testd += fast_sqrt(FOC->Ialpha_filt * FOC->Ialpha_filt + FOC->Ibeta_filt * FOC->Ibeta_filt);
+					hfi_duty *= 1.5f;
 				}
 				else
 				{
-					loop_count = 0;
-					L_count = 0;
-					Is_testd = Is_testd / 10000.0f;
-					PWM_TurnOnHighSides();
-					CalibStep = CS_MOTOR_LQ_LOOP;
+					CalibStep = CS_MOTOR_L_MEASURE;
 				}
 			}
-
-			/*inject sine wave along d axis*/
-			FOC_Voltage(FOC, voltage_d * L_voltage_pu[i], 0, 0);
-
 		}
 		break;
 
-		case CS_MOTOR_LQ_LOOP:
+		case CS_MOTOR_L_MEASURE:
 		{
-			int i = loop_count % 20;
-
-			Is = fast_sqrt(FOC->Ialpha * FOC->Ialpha + FOC->Ibeta * FOC->Ibeta);
-
-			if(Is < MotorControl->calib_current * 0.5f)
+			if(Calib_L_PulseStep(FOC, hfi_duty * FOC->Vbus_filt * ONE_BY_SQRT_3))
 			{
-				voltage_q += 0.0001f;
-			}
-			else
-			{
-				if(++L_count <= 10000)
-				{
-					UTILS_LP_FAST(FOC->Ialpha_filt, FOC->Ialpha, 0.2f);
-					UTILS_LP_FAST(FOC->Ibeta_filt, FOC->Ibeta, 0.2f);
+				l_sum       += 0.5f * (hfi_ld + hfi_lq);
+				lq_diff_sum += hfi_lq - hfi_ld;
 
-					Is_testq += fast_sqrt(FOC->Ialpha_filt * FOC->Ialpha_filt + FOC->Ibeta_filt * FOC->Ibeta_filt);
-				}
-				else
+				if(++l_iters >= 10)
 				{
-					loop_count = 0;
-					L_count = 0;
-					Is_testq = Is_testq / 10000.0f;
-					PWM_TurnOnHighSides();
 					CalibStep = CS_MOTOR_L_END;
 				}
 			}
-
-			/*inject sine wave along q axis*/
-			FOC_Voltage(FOC, 0, voltage_q * L_voltage_pu[i], 0);
 		}
 		break;
 
 		case CS_MOTOR_L_END:
 		{
-			float Ld = (voltage_d - MotorControl->motor_phase_resistance * Is_testd) / (we_L * Is_testd);
-			float Lq = (voltage_q - MotorControl->motor_phase_resistance * Is_testq) / (we_L * Is_testq);
+			float l_avg  = l_sum / (float)l_iters;
+			float l_diff = lq_diff_sum / (float)l_iters;
 
-			MotorControl->motor_d_inductance = Ld * 2.25f;
-			MotorControl->motor_q_inductance = Lq * 2.25f;
+			/*VESC scales the raw result by 0.9: deadtime and sample delays bias it
+			upward, and the observer is more stable with a slightly low inductance*/
+			MotorControl->motor_d_inductance = (l_avg - 0.5f * l_diff) * 0.9f;
+			MotorControl->motor_q_inductance = (l_avg + 0.5f * l_diff) * 0.9f;
 
 			loop_count = 0;
+			time = 0;
 
-			if(MotorControl->motor_d_inductance > MotorLimit->max_phase_inductance  || 
+			if(MotorControl->motor_d_inductance > MotorLimit->max_phase_inductance  ||
 			   MotorControl->motor_q_inductance > MotorLimit->max_phase_inductance)
 			{
 				Set_ErrorNow(Large_Phase_Inductance);
@@ -472,12 +529,16 @@ void Task_Calib_R_L_Flux(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, M
 		case CS_MOTOR_FLUX_START:
 		{
 			loop_count  = 0;
-			Flux_count = 0;
+			time = 0;
 			reach_max_duty = false;
 			theta_e_flux = 0.0f;
 			we_flux = 0.0f;
 			voltage_norm = 0.0f;
 			current_norm = 0.0f;
+
+			/*the L-stage injection leaves its modulation magnitude in duty,
+			which would block the speed ramp below on the first pass*/
+			FOC->duty = 0.0f;
 
 			MotorControl->iqRef = MotorControl->calib_current * 0.5f;
 			MotorControl->idRef = 0.0f;
@@ -501,8 +562,13 @@ void Task_Calib_R_L_Flux(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, M
 			}
 			else
 			{
-				reach_max_duty = true;
-				if(++Flux_count <= 20000)
+				if(reach_max_duty == false)
+				{
+					reach_max_duty = true;
+					time = 0;
+				}
+
+				if(time < 1.0f)
 				{
 					float vd = FOC->mod_d * FOC->Vbus_filt / 1.5f;
 					float vq = FOC->mod_q * FOC->Vbus_filt / 1.5f;
@@ -515,9 +581,9 @@ void Task_Calib_R_L_Flux(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, M
 				else
 				{
 					loop_count = 0;
-					Flux_count = 0;
-					voltage_norm /= 20000.0f;
-					current_norm /= 20000.0f;
+					time = 0;
+					voltage_norm /= (1.0f / Current_Ts);
+					current_norm /= (1.0f / Current_Ts);
 					MotorControl->iqRef = 0.0f;
 					Stop_PWM_Generate();
 					CalibStep = CS_MOTOR_FLUX_END;
@@ -535,7 +601,8 @@ void Task_Calib_R_L_Flux(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, M
 			float flux = (voltage_norm - MotorControl->motor_phase_resistance * current_norm) / we_flux - L * current_norm;
 			
 
-			if(MotorControl->motor_flux > MotorLimit->max_flux)
+			/*judge the freshly computed value, not the stale stored field*/
+			if(flux > MotorLimit->max_flux)
 			{
 				Set_ErrorNow(Large_Flux);
 			}
@@ -547,6 +614,7 @@ void Task_Calib_R_L_Flux(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, M
 			}
 			
 			loop_count = 0;
+			time = 0;
 			CalibStep = CS_NULL;
 			
 		}
@@ -555,6 +623,7 @@ void Task_Calib_R_L_Flux(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, M
 		default:break;
 	}
 	loop_count ++;
+	time += Current_Ts;
 }
 
 /**

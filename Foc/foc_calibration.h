@@ -29,8 +29,8 @@ typedef enum
 	CS_MOTOR_R_END,
 	
 	CS_MOTOR_L_START,
-	CS_MOTOR_LD_LOOP,
-	CS_MOTOR_LQ_LOOP,
+	CS_MOTOR_L_DUTY,
+	CS_MOTOR_L_MEASURE,
 	CS_MOTOR_L_END,
 	
 	CS_MOTOR_FLUX_START,
@@ -56,9 +56,6 @@ typedef enum
 	
 }CalibStep_TyepeDef;
 
-/**
-  * @brief  Handle x.
-  **/
 void Task_Calib_R_L_Flux(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, MotorLimit_TypeDef *MotorLimit);
 void Task_Calib_Encoder(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, Encoder_TypeDef *Encoder);
 void Calib_Encoder_RequestStart(void);

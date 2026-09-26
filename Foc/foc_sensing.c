@@ -37,8 +37,9 @@ void Vbus_Update(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl)
 			if(++overvoltage_count >= 20)
 			{
 				Set_ErrorNow(Over_Voltage);
+				overvoltage_count = 0;
 			}
-			overvoltage_count = 0;
+			
 		}
 		else
 		{
