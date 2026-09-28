@@ -6,6 +6,8 @@
 #include "utils.h"
 #include "foc_errhandle.h"
 
+extern MotorLimit_TypeDef MotorLimit;
+
 #ifndef ENC_SPI_XFER_SPIN_MAX
 #define ENC_SPI_XFER_SPIN_MAX (340U)
 #endif
@@ -26,7 +28,7 @@ void Encoder_ParamInit(Encoder_TypeDef *Encoder)
     Encoder->theta_elec          = 0;
     Encoder->vel_elec            = 0;
     Encoder->interpolation       = 0;
-    int   encoder_pll_bw   	   		= 2000;
+	int   encoder_pll_bw   	   		= 500;	/*rad/s, ODrive default; ki ~ bw^2 so a stiff PLL amplifies SPI noise*/
     float bandwidth            		= fast_min(encoder_pll_bw, 0.25f * PWM_TIM_FREQ);
     Encoder->pll_kp         		= 2.0f * bandwidth;           
     Encoder->pll_ki         		= 0.25f * fast_sq(Encoder->pll_kp); 
@@ -56,7 +58,7 @@ void Encoder_ParamInit(Encoder_TypeDef *Encoder)
 			enc_spi->Init.DataSize = SPI_DATASIZE_16BIT;
 			enc_spi->Init.CLKPolarity = SPI_POLARITY_HIGH;
 			enc_spi->Init.CLKPhase = SPI_PHASE_2EDGE;
-			enc_spi->Init.BaudRatePrescaler = SPI_BAUDRATEPRESCALER_16;
+			enc_spi->Init.BaudRatePrescaler = SPI_BAUDRATEPRESCALER_32;
 		
 			Encoder->resolution = 14;
 			Encoder->cpr = 16384;
@@ -421,6 +423,16 @@ void Encoder_Update(MotorControl_TypeDef *MotorControl, Encoder_TypeDef *Encoder
 		delta_count -= Encoder->cpr;
 	while(delta_count < -(Encoder->cpr >> 1))
 		delta_count += Encoder->cpr;
+
+	/*glitch rejection: no real rotor moves a quarter turn within one control
+	period, so a bigger wrapped step means a corrupted SPI sample - drop it and
+	resync from the next sample instead of kicking the PLL velocity estimate*/
+	if(delta_count > (Encoder->cpr >> 2) || delta_count < -(Encoder->cpr >> 2))
+	{
+		Encoder->count_in_cpr_prev = count;
+		return;
+	}
+
 	Encoder->raw = raw_sample;
 	Encoder->count_in_cpr = count;
 	Encoder->count_in_cpr_prev = count;
@@ -607,12 +619,28 @@ void Task_Set_ZeroPosition(MotorControl_TypeDef *MotorControl, Encoder_TypeDef *
 
 void Sensored_StateUpdate(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, Encoder_TypeDef *OnBoard_Encoder, Encoder_TypeDef *External_Encoder)
 {
+	static int overspeed_count;
+
 	Encoder_Update(MotorControl, OnBoard_Encoder);
 	Encoder_Update(MotorControl, External_Encoder);
-	
+
 	FOC->theta_e = Encoder_GetElePhase(External_Encoder);
 	FOC->theta_m = Encoder_GetMecPos(External_Encoder);
 	FOC->vel_e = Encoder_GetEleVel(External_Encoder);
 	FOC->vel_m = FOC->vel_e / (float)MotorControl->motor_pole_pairs;
+
+	/*over speed protect, 200 counts = 10ms debounce at 20kHz*/
+	if(External_Encoder->vel_mech > MotorLimit.max_speed)
+	{
+		if(++overspeed_count >= 200)
+		{
+			Set_ErrorNow(Over_Speed);
+			overspeed_count = 0;
+		}
+	}
+	else
+	{
+		overspeed_count = 0;
+	}
 }
 

@@ -291,13 +291,29 @@ void FOC_Current(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, float pha
 	MotorControl->iq_Kp = MotorControl->motor_q_inductance * MotorControl->current_bandwidth;
 	MotorControl->id_Ki = MotorControl->motor_phase_resistance * MotorControl->current_bandwidth;
 	MotorControl->iq_Ki = MotorControl->motor_phase_resistance * MotorControl->current_bandwidth;
+
+	/*low pass filter for Id Iq*/
+    UTILS_LP_FAST(FOC->Id_filt, FOC->Id, 0.1f);
+    UTILS_LP_FAST(FOC->Iq_filt, FOC->Iq, 0.1f);
 	
-	/*apply PI control*/
 	float Ierr_d = MotorControl->idRef - FOC->Id;
 	float Ierr_q = MotorControl->iqRef - FOC->Iq;
-	FOC->mod_d  = V_to_mod * (FOC->Vd_int + Ierr_d * MotorControl->id_Kp);
-	FOC->mod_q  = V_to_mod * (FOC->Vq_int + Ierr_q * MotorControl->iq_Kp);
+	float Vd_pi  = FOC->Vd_int + Ierr_d * MotorControl->id_Kp;
+	float Vq_pi  = FOC->Vq_int + Ierr_q * MotorControl->iq_Kp;
 	
+	/*dq forward decoupling*/
+	float dec_vd = 0;
+	float dec_vq = 0;
+	if(MotorControl->isUseCurrentDecoupling == true && MotorControl->ModeNow != Calib_Motor_R_L_Flux)
+	{
+		dec_vd = -phase_vel * MotorControl->motor_q_inductance * FOC->Iq_filt;
+		dec_vq =  phase_vel * MotorControl->motor_d_inductance * FOC->Id_filt
+						+ phase_vel * MotorControl->motor_flux;
+	}
+
+	/*apply PI control*/
+	FOC->mod_d = V_to_mod * (Vd_pi + dec_vd);
+	FOC->mod_q = V_to_mod * (Vq_pi + dec_vq);
 	
 	/*over modulation and integral saturation handleing*/
     float mod_scalefactor = 0.95f * SQRT_3_BY_2 / fast_sqrt(FOC->mod_d * FOC->mod_d + FOC->mod_q * FOC->mod_q);
@@ -319,10 +335,6 @@ void FOC_Current(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, float pha
 	float pwm_phase = phase + phase_vel * Current_Ts;
 	/*inverse park transform*/
 	Inverse_Park_Transform(FOC->mod_d, FOC->mod_q, pwm_phase, &FOC->mod_alpha, &FOC->mod_beta);
-	
-	/*low pass filter for Id Iq*/
-    UTILS_LP_FAST(FOC->Id_filt, FOC->Id, 0.01f);
-    UTILS_LP_FAST(FOC->Iq_filt, FOC->Iq, 0.01f);
 	
 	/*calculate bus current and power*/
     FOC->Ibus = (FOC->mod_d * FOC->Id + FOC->mod_q * FOC->Iq);

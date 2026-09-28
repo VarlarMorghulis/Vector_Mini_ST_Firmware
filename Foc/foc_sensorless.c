@@ -65,6 +65,10 @@ void Fluxobserver_Update(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, F
 		delta_theta -= _2PI;
 	
 	UTILS_LP_FAST(Fluxobserver->omega_e, delta_theta / Current_Ts, 0.01f);
+
+	/*feed the observed angle to the FOC pipeline*/
+	FOC->theta_e = Fluxobserver->theta_e;
+	FOC->vel_m = Fluxobserver->omega_e / (float)MotorControl->motor_pole_pairs;
 }
 
 /**

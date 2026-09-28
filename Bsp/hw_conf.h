@@ -39,7 +39,9 @@
 #define IC_ADC_CHANNEL			JDR3
 
 #define VBUS_ADC				ADC2
-#define VBUS_ADC_CHANNEL		JDR4
+/*VBUS is sampled by the ADC2 regular group (software triggered), so its result
+  lives in DR, not in the injected data registers*/
+#define VBUS_ADC_CHANNEL		DR
 
 #define TEMP_ADC				ADC1
 #define TEMP_ADC_CHANNEL		JDR1

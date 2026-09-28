@@ -59,6 +59,7 @@ typedef struct
 	
 	bool isUseSensorless;
 	
+	bool isUseCurrentDecoupling;
 	float current_bandwidth;
 	float idRef;
 	float id_Kp;

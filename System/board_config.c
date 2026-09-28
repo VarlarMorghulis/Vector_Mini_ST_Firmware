@@ -33,8 +33,7 @@ void Board_Init(void)
 	HAL_ADCEx_InjectedStart(&hadc1);
 	HAL_ADCEx_InjectedStart(&hadc2);
 	
-	/*enable ADC 2 injection mode sampling*/
-	__HAL_ADC_ENABLE_IT(&hadc2, ADC_IT_JEOC);
+	__HAL_ADC_ENABLE_IT(&hadc2, ADC_IT_JEOS);
 	
 	/*CAN1 filter init*/
 	FDCAN1_Param_Init();

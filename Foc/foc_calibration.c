@@ -7,7 +7,10 @@
 #include "foc_errhandle.h"
 #include "hw_conf.h"
 
-int *p_error_arr = NULL;
+/*encoder offset samples, int16 keeps the error lossless (cpr <= 32768) at half
+  the heap block: 21 pole pairs need 21*128*2 = 5376 bytes instead of 10752,
+  which fits the free heap left by the RTOS tasks and queues*/
+int16_t *p_error_arr = NULL;
 
 volatile CalibStep_TyepeDef CalibStep = CS_NULL;
 
@@ -78,7 +81,7 @@ void Calib_Encoder_Service(void)
 		if(p_error_arr == NULL)
 		{
 			uint32_t sample_num = (uint32_t)MotorControl.motor_pole_pairs * SAMPLES_PER_PPAIR;
-			uint32_t buffer_size = sample_num * sizeof(int);
+			uint32_t buffer_size = sample_num * sizeof(int16_t);
 
 			p_error_arr = pvPortMalloc(buffer_size);
 			if(p_error_arr == NULL)
@@ -98,82 +101,72 @@ void Calib_Encoder_Service(void)
 	}
 }
 
-/*L: VESC-style short pulse measurement state (shared with Calib_L_PulseStep)*/
-static float hfi_duty;
-static float hfi_theta;
-static float hfi_prev_proj;
-static float hfi_x_sum;
-static float hfi_x_re2;
-static float hfi_x_im2;
-static float hfi_di_sum;
-static float hfi_ld,hfi_lq,hfi_mean_di;
-static int hfi_ind,hfi_ph;
-
 /**
 	* @brief  One ISR step of the VESC inductance pulse pattern (mcpwm_foc_measure_inductance).
-			Holds +V for two PWM periods, then -V for two, at injection angle hfi_theta,
+			Holds +V for two PWM periods, then -V for two, at injection angle hfi->theta,
 			and samples the current rise across the second +V period.
 			The two-period hold is required on this hardware: TIM1 runs center-aligned
 			with RCR=0, so the CCR preload transfers at every valley as well as peak and
 			a single-period pulse is split evenly across two sampled di intervals.
-			Across one sweep hfi_theta covers 2*pi in 32 steps, giving 1/L(θ); bin0 of
+			Across one sweep hfi->theta covers 2*pi in 32 steps, giving 1/L(θ); bin0 of
 			that buffer is the mean inverse inductance and its 2θ harmonic (bin2) the
 			Ld/Lq split: Ld = 1/(bin0 + 2*|bin2|), Lq = 1/(bin0 - 2*|bin2|).
 	* @param  *FOC: FOC struct pointer
 	* @param  hfi_voltage: pulse voltage amplitude in volts
-	* @retval true when a full 32-angle sweep completed, results in hfi_ld/hfi_lq/hfi_mean_di
+	* @param  *hfi: pulse measurement state, owned by Task_Calib_R_L_Flux
+	* @retval true when a full 32-angle sweep completed, results in hfi->ld/hfi->lq/hfi->mean_di
  **/
-static bool Calib_L_PulseStep(FOC_TypeDef *FOC, float hfi_voltage)
+static bool Calib_L_PulseStep(FOC_TypeDef *FOC, float hfi_voltage, HfiCalib_TypeDef *hfi)
 {
-	float proj = FOC->Ialpha * fast_cos(hfi_theta) + FOC->Ibeta * fast_sin(hfi_theta);
-	float di   = proj - hfi_prev_proj;
-	hfi_prev_proj = proj;
+	float proj = FOC->Ialpha * fast_cos(hfi->theta) + FOC->Ibeta * fast_sin(hfi->theta);
+	float di   = proj - hfi->prev_proj;
+	hfi->prev_proj = proj;
 
-	FOC_Voltage(FOC, (hfi_ph < 2) ? hfi_voltage : -hfi_voltage, 0.0f, hfi_theta);
+	FOC_Voltage(FOC, (hfi->ph < 2) ? hfi_voltage : -hfi_voltage, 0.0f, hfi->theta);
 
-	if(hfi_ph == 2)
+	if(hfi->ph == 2)
 	{
-		hfi_di_sum += di;
+		hfi->di_sum += di;
 
 		/*di = V*Ts/L of one full pulse; VESC keeps only the rising samples*/
 		if(di > 0.01f)
 		{
 			float x = di / (hfi_voltage * Current_Ts);	/*inverse inductance, VESC: f_zv*di/V*/
 
-			hfi_x_sum += x;
-			hfi_x_re2 += x * fast_cos(2.0f * hfi_theta);
-			hfi_x_im2 -= x * fast_sin(2.0f * hfi_theta);
+			hfi->x_sum += x;
+			hfi->x_re2 += x * fast_cos(2.0f * hfi->theta);
+			hfi->x_im2 -= x * fast_sin(2.0f * hfi->theta);
 		}
 	}
 
-	if(++hfi_ph < 4)
+	if(++hfi->ph < 4)
 	{
 		return false;
 	}
 
-	hfi_ph = 0;
-	hfi_theta += _2PI / 32.0f;
+	hfi->ph = 0;
+	hfi->theta += _2PI / 32.0f;
 
-	if(++hfi_ind < 32)
+	if(++hfi->ind < 32)
 	{
 		return false;
 	}
 
-	float offset	= hfi_x_sum * (1.0f / 32.0f);
-	float re		= hfi_x_re2 * (1.0f / 32.0f);
-	float im		= hfi_x_im2 * (1.0f / 32.0f);
+	float offset	= hfi->x_sum * (1.0f / 32.0f);
+	float re		= hfi->x_re2 * (1.0f / 32.0f);
+	float im		= hfi->x_im2 * (1.0f / 32.0f);
 	float amplitude	= 2.0f * fast_sqrt(re * re + im * im);
 
-	hfi_mean_di = hfi_di_sum * (1.0f / 32.0f);
-	hfi_ld = 1.0f / (offset + amplitude);
-	hfi_lq = 1.0f / (offset - amplitude);
+	hfi->mean_di = hfi->di_sum * (1.0f / 32.0f);
+	hfi->ld = 1.0f / (offset + amplitude);
+	hfi->lq = 1.0f / (offset - amplitude);
 
-	hfi_ind    = 0;
-	hfi_theta  = 0.0f;
-	hfi_x_sum  = 0.0f;
-	hfi_x_re2  = 0.0f;
-	hfi_x_im2  = 0.0f;
-	hfi_di_sum = 0.0f;
+	hfi->ind    = 0;
+	hfi->theta  = 0.0f;
+	hfi->x_sum  = 0.0f;
+	hfi->x_re2  = 0.0f;
+	hfi->x_im2  = 0.0f;
+	hfi->di_sum = 0.0f;
 
 	return true;
 }
@@ -193,7 +186,8 @@ void Task_Calib_R_L_Flux(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, M
 	static float R_voltage[3];
 	static float R_current[3];
 
-    /*L: sweep averaging, local to the state machine*/
+    /*L: VESC-style short pulse measurement state + sweep averaging*/
+	static HfiCalib_TypeDef hfi;
 	static float l_sum,lq_diff_sum;
 	static int l_iters;
 
@@ -447,15 +441,15 @@ void Task_Calib_R_L_Flux(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, M
 				loop_count    = 0;
 				time          = 0;
 
-				hfi_duty      = 0.02f;
-				hfi_theta     = 0.0f;
-				hfi_prev_proj = 0.0f;
-				hfi_ind       = 0;
-				hfi_ph        = 0;
-				hfi_x_sum     = 0.0f;
-				hfi_x_re2     = 0.0f;
-				hfi_x_im2     = 0.0f;
-				hfi_di_sum    = 0.0f;
+				hfi.duty      = 0.02f;
+				hfi.theta     = 0.0f;
+				hfi.prev_proj = 0.0f;
+				hfi.ind       = 0;
+				hfi.ph        = 0;
+				hfi.x_sum     = 0.0f;
+				hfi.x_re2     = 0.0f;
+				hfi.x_im2     = 0.0f;
+				hfi.di_sum    = 0.0f;
 				l_sum         = 0.0f;
 				lq_diff_sum   = 0.0f;
 				l_iters       = 0;
@@ -467,12 +461,12 @@ void Task_Calib_R_L_Flux(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, M
 
 		case CS_MOTOR_L_DUTY:
 		{
-			if(Calib_L_PulseStep(FOC, hfi_duty * FOC->Vbus_filt * ONE_BY_SQRT_3))
+			if(Calib_L_PulseStep(FOC, hfi.duty * FOC->Vbus_filt * ONE_BY_SQRT_3, &hfi))
 			{
 				/*VESC: step the pulse voltage up until the pulse current is reached*/
-				if(hfi_mean_di < MotorControl->calib_current && hfi_duty * 1.5f < 0.5f)
+				if(hfi.mean_di < MotorControl->calib_current && hfi.duty * 1.5f < 0.5f)
 				{
-					hfi_duty *= 1.5f;
+					hfi.duty *= 1.5f;
 				}
 				else
 				{
@@ -484,10 +478,10 @@ void Task_Calib_R_L_Flux(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, M
 
 		case CS_MOTOR_L_MEASURE:
 		{
-			if(Calib_L_PulseStep(FOC, hfi_duty * FOC->Vbus_filt * ONE_BY_SQRT_3))
+			if(Calib_L_PulseStep(FOC, hfi.duty * FOC->Vbus_filt * ONE_BY_SQRT_3, &hfi))
 			{
-				l_sum       += 0.5f * (hfi_ld + hfi_lq);
-				lq_diff_sum += hfi_lq - hfi_ld;
+				l_sum       += 0.5f * (hfi.ld + hfi.lq);
+				lq_diff_sum += hfi.lq - hfi.ld;
 
 				if(++l_iters >= 10)
 				{

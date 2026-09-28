@@ -56,10 +56,6 @@ void FOC20kHzIRQHandler(void)
 	else
 	{
 		Sensored_StateUpdate(&FOC, &MotorControl, &OnBoard_Encoder, &External_Encoder);
-		if(External_Encoder.vel_mech > MotorLimit.max_speed)
-		{
-			Set_ErrorNow(Over_Speed);
-		}
 	}
 
 	switch(MotorControl.ModeNow)

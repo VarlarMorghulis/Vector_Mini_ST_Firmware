@@ -9,12 +9,28 @@
 
 #define OFFSET_LUT_NUM   		128U
 
-#define MAX_MOTOR_POLE_PAIRS 	21U
+#define MAX_MOTOR_POLE_PAIRS 	22U
 #define SAMPLES_PER_PPAIR    	128U
 
 #define COGGING_MAP_NUM		 	5000U
 
-typedef enum 
+/*state of the VESC-style short pulse measurement, instantiated as a function-local
+  static inside Task_Calib_R_L_Flux and shared with Calib_L_PulseStep by pointer*/
+typedef struct
+{
+	float duty;						/*pulse voltage duty, stepped x1.5 by the search*/
+	float theta;					/*injection angle, 32 steps over one electrical rev*/
+	float prev_proj;				/*current projection of the previous ISR*/
+	float x_sum;					/*bin0 accumulator: sum of 1/L samples*/
+	float x_re2;					/*bin2 real accumulator (2*theta correlation)*/
+	float x_im2;					/*bin2 imaginary accumulator*/
+	float di_sum;					/*sum of measured pulse responses, for the current anchor*/
+	float ld,lq;					/*last sweep result*/
+	float mean_di;					/*last sweep mean pulse current*/
+	int ind,ph;						/*angle index 0..31, phase 0..3 within one angle*/
+}HfiCalib_TypeDef;
+
+typedef enum
 {
 	CS_NULL = 0,
 	

@@ -21,7 +21,12 @@ void Vbus_Update(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl)
 {
 	static int overvoltage_count,undervoltage_count;
 	
+	/*VBUS is sampled by the ADC2 regular group with a software trigger. Read the
+	  result of the conversion that was started on the previous cycle, then start
+	  the next one: it finishes long before the next PWM period, and the bus
+	  voltage changes slowly so one cycle of latency is irrelevant.*/
 	FOC->Vbus = (float)(VBUS_ADC->VBUS_ADC_CHANNEL) * SENSING_VBUS_FACTOR;
+	VBUS_ADC->CR |= ADC_CR_ADSTART;
 	
 	UTILS_LP_FAST(FOC->Vbus_filt, FOC->Vbus, 0.05f);
 	
@@ -34,7 +39,7 @@ void Vbus_Update(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl)
 		/*over voltage protect*/
 		if(FOC->Vbus_filt > MotorLimit.max_vbus)
 		{
-			if(++overvoltage_count >= 20)
+			if(++overvoltage_count >= 200)
 			{
 				Set_ErrorNow(Over_Voltage);
 				overvoltage_count = 0;
