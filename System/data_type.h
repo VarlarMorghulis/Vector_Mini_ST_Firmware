@@ -45,9 +45,11 @@ typedef struct
 	float ModeNow_f;
 	float ErrorNow_f;
 	
-	uint16_t A_Offset;
-	uint16_t B_Offset;
-	uint16_t C_Offset;
+	/*current zero offsets, kept fractional: they are subtracted from a raw ADC
+	  code on every FOC cycle, so truncating them biases Ia/Ib/Ic*/
+	float A_Offset;
+	float B_Offset;
+	float C_Offset;
 
 	int32_t motor_pole_pairs;
 	float motor_phase_resistance;
@@ -56,17 +58,36 @@ typedef struct
 	float motor_flux;
 
 	float calib_current;
-	
+
+	/*sensorless low-speed chain: IF drag -> flux observer, thresholds in
+	  electrical rad/s (the observer's omega convention, see foc_sensorless.c)*/
+	float sl_if_speed;		/*IF drag-out target speed, handover to the observer here*/
+	float sl_if_lock;		/*IF hold-at-zero alignment time (s)*/
+	float sl_if_ramp;		/*IF speed ramp time 0 -> sl_if_speed (s)*/
+	float sl_redrag_hyst;	/*re-drag hysteresis time below the mapped speed (s)*/
+
 	bool isUseSensorless;
+	bool isUseMTPA_FW;
 	
 	bool isUseCurrentDecoupling;
 	float current_bandwidth;
-	float idRef;
+
+	/*stator current magnitude command (A, signed for torque direction), split
+	  into id_ref/iq_ref by the MTPA/FW allocator, or passed through as iq_ref*/
+	float is_ref;
+	
+	float id_ref;
 	float id_Kp;
 	float id_Ki;
-	float iqRef;
+	float iq_ref;
 	float iq_Kp;
 	float iq_Ki;
+
+	/*field weakening: umax = fw_margin * Vbus / sqrt(3),
+	  fw_bw is the voltage-loop bandwidth (rad/s), gain scheduled by 1/(we*Ld)*/
+	float fw_margin;
+	float fw_rs_margin;
+	float fw_bw;
 	
 	bool isUseSpeedRamp;
 	float speedAcc;

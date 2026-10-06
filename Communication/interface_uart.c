@@ -446,7 +446,7 @@ static UARTRXError_TypeDef UART_ReadValue(UART_PARAM_ID id, float *value)
 	switch(id)
 	{
 		case UART_MODE: *value = (float)MotorControl.ModeNow; return UART_NO_ERROR;
-		case UART_CURRENT_SET: *value = MotorControl.iqRef; return UART_NO_ERROR;
+		case UART_CURRENT_SET: *value = MotorControl.iq_ref; return UART_NO_ERROR;
 		case UART_SPEED_SET: *value = MotorControl.speedRef * ONE_BY_2PI; return UART_NO_ERROR;
 		case UART_POS_SET: *value = MotorControl.posRef * ONE_BY_2PI; return UART_NO_ERROR;
 		case UART_NODE_ID: *value = (float)CANMsg.node_id; return UART_NO_ERROR;
@@ -511,7 +511,7 @@ static UARTRXError_TypeDef UART_WriteValue(UART_PARAM_ID id, float value, bool i
 			ModeSwitch_Handle(Current_Mode);
 			if(fast_abs(value) > MotorLimit.max_phase_current)
 				return UART_DATA_OUT_OF_RANGE;
-			MotorControl.iqRef = value;
+			MotorControl.is_ref = value;
 			return UART_NO_ERROR;
 
 		case UART_SPEED_SET:

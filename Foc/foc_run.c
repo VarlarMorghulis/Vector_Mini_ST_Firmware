@@ -2,15 +2,23 @@
 
 #include "common_inc.h"
 
+extern MotorLimit_TypeDef MotorLimit;
+
 /**
 	* @brief  Current mode control task
 	* @param  *FOC: FOC struct pointer
 	* @param  *MotorControl: MotorControl struct pointer
-	* @param  *Encoder: encoder struct pointer
-	* @param  *Fluxobserver: flux observer struct pointer
  **/
-void Task_Current_Mode(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, Encoder_TypeDef *Encoder, Fluxobserver_TypeDef *Fluxobserver)
+void Task_Current_Mode(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl)
 {
+	if(MotorControl->isUseMTPA_FW)
+		MTPA_FW_Update(FOC, MotorControl, MotorLimit.max_phase_current, Current_Ts);
+	else
+	{
+		MotorControl->id_ref = 0.0f;
+		MotorControl->iq_ref = MotorControl->is_ref;
+	}
+
 	FOC_Current(FOC, MotorControl, FOC->theta_e, FOC->vel_e);
 }
 
@@ -57,12 +65,19 @@ void Task_Speed_Mode(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, PID_T
 		PID->fbk_value = FOC->vel_m;
 		PID->ref_value  = MotorControl->speedShadow;
 		
-		MotorControl->idRef = 0.0f;
-		MotorControl->iqRef = Speed_PI_Ctrl(PID) * MotorControl->current_output_limit;
+		MotorControl->is_ref = Speed_PI_Ctrl(PID) * MotorControl->current_output_limit;
 
 		speedloop_count = 0;
 	}
-	
+
+	if(MotorControl->isUseMTPA_FW)
+		MTPA_FW_Update(FOC, MotorControl, MotorControl->current_output_limit, Current_Ts);
+	else
+	{
+		MotorControl->id_ref = 0.0f;
+		MotorControl->iq_ref = MotorControl->is_ref;
+	}
+
 	FOC_Current(FOC, MotorControl, FOC->theta_e, FOC->vel_e);
 }
 
@@ -155,11 +170,18 @@ void Task_Position_Mode(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, PI
 		PID->output = PID->Kp * PID->error + PID->error_sum;
 		PID->output = constrain(PID->output,-1.0f,1.0f);
 	
-		MotorControl->idRef = 0.0f;
-		MotorControl->iqRef = PID->output * MotorControl->current_output_limit;
-	
+		MotorControl->is_ref = PID->output * MotorControl->current_output_limit;
+
 		speedloop_count = 0;
 	}
-	
+
+	if(MotorControl->isUseMTPA_FW)
+		MTPA_FW_Update(FOC, MotorControl, MotorControl->current_output_limit, Current_Ts);
+	else
+	{
+		MotorControl->id_ref = 0.0f;
+		MotorControl->iq_ref = MotorControl->is_ref;
+	}
+
 	FOC_Current(FOC, MotorControl, FOC->theta_e, FOC->vel_e);
 }

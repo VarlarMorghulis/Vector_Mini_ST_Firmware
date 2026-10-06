@@ -8,6 +8,7 @@ FOC_TypeDef FOC;
 PID_TypeDef PID_Speed;
 Encoder_TypeDef OnBoard_Encoder,External_Encoder;
 Fluxobserver_TypeDef Fluxobserver;
+Sensorless_TypeDef Sensorless;
 
 ModeNow_TypeDef  ModeLast  = Motor_Disable;
 ErrorNow_TypeDef ErrorLast = No_Error;
@@ -23,12 +24,10 @@ void MotorControl_Init(void)
 	OnBoard_Encoder.source = ON_BOARD;
 	Encoder_ParamInit(&OnBoard_Encoder);
 	
-	Fluxobserver_ParamInit(&Fluxobserver);
+	Sensorless_ParamInit(&Fluxobserver, &Sensorless);
 	
 	MotorControl.posTrajUpdated = true;
-	MotorControl.pos_error_window = 0.001f;
-	MotorControl.pos_Kp = 0.0f;
-	MotorControl.pos_Kd = 0.0f;
+	MotorControl.pos_error_window = 4.0f * _2PI * External_Encoder.one_by_cpr;
 }
 
 /**
@@ -51,7 +50,7 @@ void FOC20kHzIRQHandler(void)
 	
 	if(MotorControl.isUseSensorless == true)
 	{
-		Fluxobserver_Update(&FOC, &MotorControl, &Fluxobserver);
+		Sensorless_Update(&FOC, &MotorControl, &Fluxobserver, &Sensorless);
 	}
 	else
 	{
@@ -65,7 +64,7 @@ void FOC20kHzIRQHandler(void)
 		break;
 		
 		case Current_Mode:
-			Task_Current_Mode(&FOC, &MotorControl, &External_Encoder, &Fluxobserver);
+			Task_Current_Mode(&FOC, &MotorControl);
 		break;
 		
 		case Speed_Mode:

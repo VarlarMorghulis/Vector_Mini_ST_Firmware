@@ -1,15 +1,37 @@
 #include "flash.h"
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <string.h>
 #include "FreeRTOS.h"
 #include "foc_param.h"
 
 #define FLASH_PROGRAM_UNIT_SIZE  8U
-#define FLASH_PARAM_START_ADDR   ADDR_FLASH_PAGE_56
+/*param page sits right above the app region (see Vector_Mini_ST.sct); the
+  bootloader erases [app base, this page) when upgrading, keep both in sync*/
+#define FLASH_PARAM_START_ADDR   ADDR_FLASH_PAGE_59
 #define FLASH_FILL_VALUE         0xFFU
 
 extern InterfaceParam_TypeDef InterfaceParam;
+
+#if defined(__CC_ARM)
+typedef char vector_param_block_must_fit[(sizeof(InterfaceParam_TypeDef) < FLASH_PAGE_SIZE) ? 1 : -1];
+#else
+_Static_assert(sizeof(InterfaceParam_TypeDef) < FLASH_PAGE_SIZE,
+			   "parameter block must fit within one Flash page");
+#endif
+
+static uint32_t flash_crc32(const uint8_t *data, uint32_t size)
+{
+	uint32_t crc = 0xFFFFFFFFU;
+	for(uint32_t i = 0U; i < size; i++)
+	{
+		crc ^= data[i];
+		for(uint8_t bit = 0U; bit < 8U; bit++)
+			crc = (crc & 1U) ? ((crc >> 1) ^ 0xEDB88320U) : (crc >> 1);
+	}
+	return ~crc;
+}
 
 /**
 	* @brief  Get flash page number from address
@@ -157,14 +179,24 @@ void flash_write_param(void)
 	}
 
 	Param_Upload();
-	InterfaceParam.magic_word = MAGIC_WORD;
+	InterfaceParam.crc32 = flash_crc32((const uint8_t *)&InterfaceParam,
+										(uint32_t)offsetof(InterfaceParam_TypeDef, crc32));
 
 	memset(param_buffer, FLASH_FILL_VALUE, write_size);
 	memcpy(param_buffer, &InterfaceParam, param_size);
 
 	if(flash_erase_by_size(FLASH_PARAM_START_ADDR, write_size) == true)
 	{
-		flash_write_data(FLASH_PARAM_START_ADDR, param_buffer, write_size);
+		if(flash_write_data(FLASH_PARAM_START_ADDR, param_buffer, write_size))
+		{
+			/*Flash is memory mapped, so read the result back in place instead of
+			  copying it into a local. A local copy of the whole parameter block
+			  costs ~1.2 kB of stack, while Task_Flash only owns 128 words (512 B):
+			  the overflow would run into the neighbouring heap blocks, which are
+			  the RGB task stack/TCB, and silently kill the RGB breathing task.*/
+			if(memcmp((const void *)FLASH_PARAM_START_ADDR, &InterfaceParam, param_size) != 0)
+				InterfaceParam.version = 0U;
+		}
 	}
 
 	vPortFree(param_buffer);
@@ -186,6 +218,11 @@ void flash_read_param(void)
 
 	flash_read_data(FLASH_PARAM_START_ADDR, param_buffer, param_size);
 	memcpy(&InterfaceParam, param_buffer, param_size);
+	if(InterfaceParam.version != PARAM_FLASH_VERSION ||
+	   InterfaceParam.payload_size != sizeof(InterfaceParam_TypeDef) ||
+	   InterfaceParam.crc32 != flash_crc32((const uint8_t *)&InterfaceParam,
+										(uint32_t)offsetof(InterfaceParam_TypeDef, crc32)))
+		InterfaceParam.version = 0U;
 	Param_Download();
 
 	vPortFree(param_buffer);

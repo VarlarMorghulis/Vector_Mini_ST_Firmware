@@ -284,6 +284,14 @@ void FOC_Voltage(FOC_TypeDef *FOC, float Vd_set, float Vq_set, float phase)
  **/
 void FOC_Current(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, float phase, float phase_vel)
 {
+	/*the sensorless frame is anti-parallel to the rotor flux (observer angle
+	  carries a +pi), so vel_e is -dtheta/dt there; the dq decoupling and the
+	  phase-delay compensation below are derived with omega = +dtheta/dt and
+	  need the sign flipped. The flux calibration drag passes its own openloop
+	  rate in the +dtheta/dt convention and is excluded*/
+	if(MotorControl->isUseSensorless && MotorControl->ModeNow != Calib_Motor_R_L_Flux)
+		phase_vel = -phase_vel;
+
 	/*voltage normalize*/
 	float V_to_mod = 1.5f / FOC->Vbus_filt;
 	
@@ -296,8 +304,8 @@ void FOC_Current(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, float pha
     UTILS_LP_FAST(FOC->Id_filt, FOC->Id, 0.1f);
     UTILS_LP_FAST(FOC->Iq_filt, FOC->Iq, 0.1f);
 	
-	float Ierr_d = MotorControl->idRef - FOC->Id;
-	float Ierr_q = MotorControl->iqRef - FOC->Iq;
+	float Ierr_d = MotorControl->id_ref - FOC->Id;
+	float Ierr_q = MotorControl->iq_ref - FOC->Iq;
 	float Vd_pi  = FOC->Vd_int + Ierr_d * MotorControl->id_Kp;
 	float Vq_pi  = FOC->Vq_int + Ierr_q * MotorControl->iq_Kp;
 	
@@ -307,13 +315,16 @@ void FOC_Current(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, float pha
 	if(MotorControl->isUseCurrentDecoupling == true && MotorControl->ModeNow != Calib_Motor_R_L_Flux)
 	{
 		dec_vd = -phase_vel * MotorControl->motor_q_inductance * FOC->Iq_filt;
-		dec_vq =  phase_vel * MotorControl->motor_d_inductance * FOC->Id_filt
-						+ phase_vel * MotorControl->motor_flux;
+		dec_vq =  phase_vel * MotorControl->motor_d_inductance * FOC->Id_filt;
 	}
 
+	/*record the pre-saturation command voltage for the MTPA/FW voltage loop*/
+	FOC->Vd = Vd_pi + dec_vd;
+	FOC->Vq = Vq_pi + dec_vq;
+
 	/*apply PI control*/
-	FOC->mod_d = V_to_mod * (Vd_pi + dec_vd);
-	FOC->mod_q = V_to_mod * (Vq_pi + dec_vq);
+	FOC->mod_d = V_to_mod * FOC->Vd;
+	FOC->mod_q = V_to_mod * FOC->Vq;
 	
 	/*over modulation and integral saturation handleing*/
     float mod_scalefactor = 0.95f * SQRT_3_BY_2 / fast_sqrt(FOC->mod_d * FOC->mod_d + FOC->mod_q * FOC->mod_q);

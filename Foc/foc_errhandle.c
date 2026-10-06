@@ -2,6 +2,7 @@
 
 #include "tim.h"
 #include "foc_algorithm.h"
+#include "foc_mtpa_fw.h"
 #include "foc_calibration.h"
 #include "foc_pid.h"
 
@@ -59,20 +60,25 @@ void Set_ErrorNow(ErrorNow_TypeDef tErrorNow)
  **/
 void Clear_RunningData(void)
 {
-	MotorControl.idRef		 = 0.0f;
-	MotorControl.iqRef		 = 0.0f;
+	MotorControl.id_ref		 = 0.0f;
+	MotorControl.iq_ref		 = 0.0f;
+	MotorControl.is_ref		 = 0.0f;
 	MotorControl.speedRef    = 0.0f;
 	MotorControl.speedShadow = 0.0f;
 	MotorControl.posShadow   = 0.0f;
 
 	FOC.Id     = 0.0f;
 	FOC.Iq     = 0.0f;
+	FOC.Vd     = 0.0f;
+	FOC.Vq     = 0.0f;
 	FOC.Vd_int = 0.0f;
 	FOC.Vq_int = 0.0f;
 
+	MTPA_FW_Reset();
+
 	PID_Speed.error		   = 0.0f;
 	PID_Speed.error_sum    = 0.0f;
-	
+
 	CalibStep = CS_NULL;
 }
 
@@ -97,7 +103,7 @@ void ModeSwitch_Handle(ModeNow_TypeDef mode_set)
 		if(mode_set == Motor_Disable)
 		{
 			if(MotorControl.ModeNow == Current_Mode)
-				MotorControl.iqRef = 0.0f;
+				MotorControl.iq_ref = 0.0f;
 			else if(MotorControl.ModeNow == Speed_Mode)
 				MotorControl.speedRef = 0.0f;
 

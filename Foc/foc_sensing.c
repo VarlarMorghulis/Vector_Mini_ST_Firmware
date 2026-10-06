@@ -76,19 +76,21 @@ void Current_Cal(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl)
 {
 	static int overcurrent_count;
 	
-	/*when actual current is near zero, adc offset is outght to be around 2048*/
-	if(MotorControl->A_Offset < 1948 || MotorControl->A_Offset > 2148 ||
-	   MotorControl->B_Offset < 1948 || MotorControl->B_Offset > 2148 ||
-	   MotorControl->C_Offset < 1948 || MotorControl->C_Offset > 2148	)
+	/*when actual current is near zero, adc offset is ought to be around 2048.
+	  The window is written as a positive test so that a NaN offset coming from
+	  corrupt flash fails the check instead of poisoning Ia/Ib/Ic.*/
+	if(!(MotorControl->A_Offset >= 1948.0f && MotorControl->A_Offset <= 2148.0f) ||
+	   !(MotorControl->B_Offset >= 1948.0f && MotorControl->B_Offset <= 2148.0f) ||
+	   !(MotorControl->C_Offset >= 1948.0f && MotorControl->C_Offset <= 2148.0f)	)
 	{
 		Set_ErrorNow(CurrentOffset_Error);
 	}
 	
 	else
 	{	
-		FOC->Ia = -((float)((int16_t)CURRENT_ADC->IA_ADC_CHANNEL - MotorControl->A_Offset)) * SENSING_CURR_FACTOR;
-		FOC->Ib = -((float)((int16_t)CURRENT_ADC->IB_ADC_CHANNEL - MotorControl->B_Offset)) * SENSING_CURR_FACTOR;
-		FOC->Ic = -((float)((int16_t)CURRENT_ADC->IC_ADC_CHANNEL - MotorControl->C_Offset)) * SENSING_CURR_FACTOR;
+		FOC->Ia = -((float)(int16_t)CURRENT_ADC->IA_ADC_CHANNEL - MotorControl->A_Offset) * SENSING_CURR_FACTOR;
+		FOC->Ib = -((float)(int16_t)CURRENT_ADC->IB_ADC_CHANNEL - MotorControl->B_Offset) * SENSING_CURR_FACTOR;
+		FOC->Ic = -((float)(int16_t)CURRENT_ADC->IC_ADC_CHANNEL - MotorControl->C_Offset) * SENSING_CURR_FACTOR;
 	}
 	
 	float i_limit = MotorLimit.max_phase_current;

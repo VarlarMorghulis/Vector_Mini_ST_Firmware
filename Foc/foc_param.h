@@ -5,7 +5,10 @@
 
 typedef struct
 {
+	uint32_t version;
+	uint32_t payload_size;
 	float node_id;
+	float can_baudrate;
 	
 	float currentoffset_a,currentoffset_b,currentoffset_c;
 	
@@ -17,16 +20,29 @@ typedef struct
 	
 	float encoder_type[2];
 	float encoder_enable[2];
+	float encoder_spi_baudrate[2];
 	float encoder_dir[2];
 	float encoder_offset[2];
 	float encoder_zero_count[2];
 	float offset_lut[256];
 	
 	float current_bandwidth;
+	float is_use_sensorless;
+	float is_use_current_decoupling;
+	float is_use_mtpa_fw;
+	float is_use_speed_ramp;
+	float current_ref;
+	float is_ref;
+	float speed_ref;
+	float pos_ref;
 	float id_kp;
 	float id_ki;
 	float iq_kp;
 	float iq_ki;
+
+	float fw_margin;
+	float fw_rs_margin;
+	float fw_bw;
 	
 	float speedAcc;
 	float speedDec;
@@ -41,6 +57,12 @@ typedef struct
 	float speed_output_limit;
 	
 	float calib_current;
+
+	float sl_if_speed;
+	float sl_if_lock;
+	float sl_if_ramp;
+	float sl_redrag_hyst;
+
 	float limit_max_calib_duty;
 	float limit_max_phase_resistance;
 	float limit_max_phase_inductance;
@@ -52,9 +74,10 @@ typedef struct
 	float limit_max_temp;
 
 	float can_hb_timeout;
-	
-	uint32_t magic_word;
+	uint32_t crc32;
 }InterfaceParam_TypeDef;
+
+#define PARAM_FLASH_VERSION 5U
 
 /**
   * @brief  Handle t.

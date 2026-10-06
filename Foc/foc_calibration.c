@@ -3,6 +3,8 @@
 #include <stdbool.h>
 #include <string.h>
 #include "FreeRTOS.h"
+#include "cmsis_os.h"
+#include "queue.h"
 #include "utils.h"
 #include "foc_errhandle.h"
 #include "hw_conf.h"
@@ -12,33 +14,68 @@
   which fits the free heap left by the RTOS tasks and queues*/
 int16_t *p_error_arr = NULL;
 
+/*How many samples p_error_arr can hold. Written by Calib_Encoder_Service in task
+  context, read by the ISR sweep. The sweep sizes its own loop from the *current*
+  motor_pole_pairs, so without this check a pole pair write arriving mid
+  calibration would make the ISR run past the end of a smaller buffer and corrupt
+  the heap. A 32 bit store is atomic on Cortex-M, so no lock is needed.*/
+static uint32_t p_error_arr_samples = 0U;
+
 volatile CalibStep_TyepeDef CalibStep = CS_NULL;
 
 extern MotorControl_TypeDef MotorControl;
 extern MotorLimit_TypeDef MotorLimit;
 
-static volatile bool encoder_calib_start_requested;
-static volatile bool encoder_calib_release_requested;
-static volatile bool encoder_calib_abort_requested;
+/*The FOC ISR runs at 20 kHz and must not touch the RTOS heap, so the buffer is
+  allocated and freed by Task_Encoder_Calib. The ISR only posts a request and,
+  for the allocation, waits in CS_ENCODER_HEAP_MALLOC until the task publishes
+  the buffer through CalibStep. A blocking queue replaces the old 1 ms polling:
+  the task sleeps until there is real work and wakes in the same ISR exit that
+  posted the request. The queue is created by CubeMX, depth 1, see
+  FREERTOS.Queues01 in Vector_Mini_ST.ioc.*/
+extern osMessageQId Calib_Encoder_ReqQueueHandle;
 
 /**
-	* @brief  Request encoder calibration buffer allocation in task context
+	* @brief  Post a calibration request, from task or ISR context
+			The queue is one deep, so the newest request overwrites the pending
+			one: an abort supersedes a still-unserviced allocate/free.
  **/
-void Calib_Encoder_RequestStart(void)
+static void Calib_Encoder_PostRequest(Calib_Encoder_Req_TypeDef request)
 {
-	encoder_calib_release_requested = false;
-	encoder_calib_abort_requested = false;
-	encoder_calib_start_requested = true;
-	CalibStep = CS_ENCODER_START;
-	Set_ModeNow(Calib_EncoderOffset);
+	if(Calib_Encoder_ReqQueueHandle == NULL)
+		return;
+
+	if(xPortIsInsideInterrupt() != pdFALSE)
+	{
+		BaseType_t higher_priority_task_woken = pdFALSE;
+
+		configASSERT(xQueueOverwriteFromISR(Calib_Encoder_ReqQueueHandle, &request,
+		                                    &higher_priority_task_woken) == pdPASS);
+		portYIELD_FROM_ISR(higher_priority_task_woken);
+	}
+	else
+	{
+		configASSERT(xQueueOverwrite(Calib_Encoder_ReqQueueHandle, &request) == pdPASS);
+	}
 }
 
 /**
-	* @brief  Request encoder calibration buffer release in task context
+	* @brief  Ask Task_Encoder_Calib to allocate the encoder error buffer.
+			Called from the FOC ISR, which then waits in CS_ENCODER_HEAP_MALLOC
+			for the buffer to be handed over.
  **/
-void Calib_Encoder_RequestRelease(void)
+void Calib_Encoder_RequestAlloc(void)
 {
-	encoder_calib_release_requested = true;
+	Calib_Encoder_PostRequest(CALIB_REQ_ALLOC);
+}
+
+/**
+	* @brief  Ask Task_Encoder_Calib to release the encoder error buffer.
+			Called from the FOC ISR once the calibration samples are consumed.
+ **/
+void Calib_Encoder_RequestFree(void)
+{
+	Calib_Encoder_PostRequest(CALIB_REQ_FREE);
 }
 
 /**
@@ -46,58 +83,75 @@ void Calib_Encoder_RequestRelease(void)
  **/
 void Calib_Abort(void)
 {
-	/* The buffer itself is released by Calib_Encoder_Service() in task context. */
+	/*Reset synchronously so the ISR stops stepping the state machine right away;
+	  the buffer itself is released by Calib_Encoder_Service() in task context.*/
 	CalibStep = CS_NULL;
-	encoder_calib_start_requested = false;
-	encoder_calib_release_requested = false;
-	encoder_calib_abort_requested = true;
+	Calib_Encoder_PostRequest(CALIB_REQ_ABORT);
 }
 
 /**
-	* @brief  Allocate and release encoder calibration buffer outside FOC IRQ
+	* @brief  Allocate and release encoder calibration buffer outside FOC IRQ.
+			Blocks until a request is posted, so it costs no CPU while idle.
  **/
 void Calib_Encoder_Service(void)
 {
-	if(encoder_calib_abort_requested == true)
-	{
-		encoder_calib_abort_requested = false;
-		encoder_calib_start_requested = false;
-		encoder_calib_release_requested = false;
+	Calib_Encoder_Req_TypeDef request;
 
-		if(p_error_arr != NULL)
-		{
-			vPortFree(p_error_arr);
-			p_error_arr = NULL;
-		}
-
-		CalibStep = CS_NULL;
+	if(Calib_Encoder_ReqQueueHandle == NULL)
 		return;
-	}
 
-	if(encoder_calib_release_requested == true)
+	if(xQueueReceive(Calib_Encoder_ReqQueueHandle, &request, portMAX_DELAY) != pdPASS)
+		return;
+
+	switch(request)
 	{
-		encoder_calib_release_requested = false;
-
-		if(p_error_arr == NULL)
+		case CALIB_REQ_ALLOC:
 		{
-			uint32_t sample_num = (uint32_t)MotorControl.motor_pole_pairs * SAMPLES_PER_PPAIR;
+			uint32_t sample_num  = (uint32_t)MotorControl.motor_pole_pairs * SAMPLES_PER_PPAIR;
 			uint32_t buffer_size = sample_num * sizeof(int16_t);
+
+			/*A buffer left over from an aborted run is only reusable while it is
+			  still large enough: the ISR sizes its sweep from motor_pole_pairs at
+			  run time, so a stale smaller buffer would be overrun.*/
+			if(p_error_arr != NULL && p_error_arr_samples != sample_num)
+			{
+				vPortFree(p_error_arr);
+				p_error_arr = NULL;
+				p_error_arr_samples = 0U;
+			}
+			if(p_error_arr != NULL)
+				break;
 
 			p_error_arr = pvPortMalloc(buffer_size);
 			if(p_error_arr == NULL)
 			{
 				CalibStep = CS_NULL;
 				Set_ErrorNow(Encoder_Error);
-				return;
+				break;
 			}
 			memset(p_error_arr, 0, buffer_size);
+			p_error_arr_samples = sample_num;
+
+			/*hand the buffer over to the ISR state machine*/
 			CalibStep = CS_ENCODER_CW_LOOP;
 		}
-		else
+		break;
+
+		case CALIB_REQ_FREE:
+		case CALIB_REQ_ABORT:
 		{
-			vPortFree(p_error_arr);
-			p_error_arr = NULL;
+			/*Calib_Abort() already cleared CalibStep, so only the buffer is left*/
+			if(p_error_arr != NULL)
+			{
+				vPortFree(p_error_arr);
+				p_error_arr = NULL;
+				p_error_arr_samples = 0U;
+			}
 		}
+		break;
+
+		default:
+		break;
 	}
 }
 
@@ -228,9 +282,11 @@ void Task_Calib_R_L_Flux(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, M
 
 		case CS_ADC_OFFSET_END:
 		{
-			MotorControl->A_Offset = (uint16_t)(A_offset_sum / (1.0f / Current_Ts));
-			MotorControl->B_Offset = (uint16_t)(B_offset_sum / (1.0f / Current_Ts));
-			MotorControl->C_Offset = (uint16_t)(C_offset_sum / (1.0f / Current_Ts));
+			/*keep the fractional part: truncating it here would leave a fixed
+			  sub-LSB bias in every Ia/Ib/Ic sample*/
+			MotorControl->A_Offset = A_offset_sum / (1.0f / Current_Ts);
+			MotorControl->B_Offset = B_offset_sum / (1.0f / Current_Ts);
+			MotorControl->C_Offset = C_offset_sum / (1.0f / Current_Ts);
 
 			A_offset_sum = 0;
 			B_offset_sum = 0;
@@ -534,8 +590,8 @@ void Task_Calib_R_L_Flux(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, M
 			which would block the speed ramp below on the first pass*/
 			FOC->duty = 0.0f;
 
-			MotorControl->iqRef = MotorControl->calib_current * 0.5f;
-			MotorControl->idRef = 0.0f;
+			MotorControl->iq_ref = MotorControl->calib_current * 0.5f;
+			MotorControl->id_ref = 0.0f;
 
 			CalibStep = CS_MOTOR_FLUX_LOOP;
 		}
@@ -548,8 +604,7 @@ void Task_Calib_R_L_Flux(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, M
 			
 			/*cover the real id iq*/
 			Park_Transform(FOC->Ialpha, FOC->Ibeta, theta_e_flux, &FOC->Id, &FOC->Iq);
-			FOC->mod_hfi_uinj = 0.0f;
-			
+
 			if(fast_abs(FOC->duty) < MotorLimit->max_calib_duty && reach_max_duty == false)
 			{
 				we_flux += 0.01f;
@@ -578,7 +633,7 @@ void Task_Calib_R_L_Flux(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, M
 					time = 0;
 					voltage_norm /= (1.0f / Current_Ts);
 					current_norm /= (1.0f / Current_Ts);
-					MotorControl->iqRef = 0.0f;
+					MotorControl->iq_ref = 0.0f;
 					Stop_PWM_Generate();
 					CalibStep = CS_MOTOR_FLUX_END;
 				}
@@ -645,7 +700,22 @@ void Task_Calib_Encoder(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, En
 	switch(CalibStep)
 	{
 		case CS_NULL:
+		{
+			/*The sweep below is open loop: its only excitation is
+			  calib_current * Rs * 3/2. With a zero phase resistance - the default
+			  after any Flash format change - that is zero volts, the rotor never
+			  moves, and the recorded error degenerates into a full range ramp whose
+			  LUT comes out around +-cpr/2 instead of +-tens. Refuse to start rather
+			  than silently writing that into the encoder.*/
+			if(MotorControl->motor_phase_resistance <= 0.0f)
+			{
+				CalibStep = CS_NULL;
+				Set_ErrorNow(Encoder_Error);
+				break;
+			}
+
 			CalibStep = CS_DIR_START;
+		}
 		break;
 
 		case CS_DIR_START:
@@ -675,6 +745,17 @@ void Task_Calib_Encoder(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, En
 		{
 			int32_t diff = Encoder->shadow_count - start_count;
 
+			/*A zero shadow count delta means the rotor never followed the open loop
+			  ramp: the direction is undefined, and the error sweep below would be
+			  meaningless (see the CS_NULL guard). Bail out instead of producing a
+			  full scale LUT.*/
+			if(diff == 0)
+			{
+				CalibStep = CS_NULL;
+				Set_ErrorNow(Encoder_Error);
+				break;
+			}
+
 			/*judge the direction of encoder*/
 			/*to ensure that positive Q current produces torque*/
 			/*in the positive direction wrt the position sensor*/
@@ -689,15 +770,24 @@ void Task_Calib_Encoder(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, En
 
 		case CS_ENCODER_START:
 		{
+			uint32_t sample_num = (uint32_t)MotorControl->motor_pole_pairs * SAMPLES_PER_PPAIR;
+
 			phase_set        = 0;
 			loop_count       = 0;
 			sample_count     = 0;
 			next_sample_time = 0;
 
-			if(p_error_arr == NULL)
+			if(p_error_arr == NULL || p_error_arr_samples != sample_num)
 			{
-				Calib_Encoder_RequestRelease();
+				/*allocate outside the ISR and wait here until Calib_Encoder_Service()
+				  publishes the buffer through CalibStep*/
+				Calib_Encoder_RequestAlloc();
 				CalibStep = CS_ENCODER_HEAP_MALLOC;
+			}
+			else
+			{
+				/*a buffer survived an abort: reuse it, the sweep rewrites every entry*/
+				CalibStep = CS_ENCODER_CW_LOOP;
 			}
 
 		}
@@ -814,7 +904,7 @@ void Task_Calib_Encoder(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, En
 			CalibStep             = CS_NULL;
 			PWM_TurnOnHighSides();
 			Set_ModeNow(Save_Param);
-			Calib_Encoder_RequestRelease();
+			Calib_Encoder_RequestFree();
 		}
 		break;
 

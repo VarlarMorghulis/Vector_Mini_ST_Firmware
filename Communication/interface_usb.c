@@ -639,7 +639,7 @@ void USB_StreamCaptureIRQ(void)
 	USB_StreamTimestampUs += USB_STREAM_PERIOD_US;
 	snapshot.encoder_mask = USB_CurrentEncoderMask();
 	snapshot.temperature = FOC.temp;
-	snapshot.current_ref = MotorControl.iqRef;
+	snapshot.current_ref = MotorControl.iq_ref;
 	snapshot.speed_ref = MotorControl.speedRef;
 	snapshot.position_ref = MotorControl.posRef;
 	snapshot.vbus = FOC.Vbus;

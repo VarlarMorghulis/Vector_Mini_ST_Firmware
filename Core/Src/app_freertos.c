@@ -67,6 +67,7 @@ osMessageQId CANMsg_QueueHandle;
 osMessageQId USB_TxEvent_QueueHandle;
 osMessageQId UART_TxEvent_QueueHandle;
 osMessageQId USB_ControlTxQueueHandle;
+osMessageQId Calib_Encoder_ReqQueueHandle;
 osSemaphoreId UART_TxDone_SemaphoreHandle;
 osSemaphoreId USB_TxDone_SemaphoreHandle;
 
@@ -140,6 +141,10 @@ void MX_FREERTOS_Init(void) {
   /* definition and creation of USB_ControlTxQueue */
   osMessageQDef(USB_ControlTxQueue, 16, USBControlFrame_TypeDef);
   USB_ControlTxQueueHandle = osMessageCreate(osMessageQ(USB_ControlTxQueue), NULL);
+
+  /* definition and creation of Calib_Encoder_ReqQueue */
+  osMessageQDef(Calib_Encoder_ReqQueue, 1, Calib_Encoder_Req_TypeDef);
+  Calib_Encoder_ReqQueueHandle = osMessageCreate(osMessageQ(Calib_Encoder_ReqQueue), NULL);
 
   /* USER CODE BEGIN RTOS_QUEUES */
   UART_RxStreamBufferHandle = xStreamBufferCreate(128, 1);
@@ -296,7 +301,6 @@ void Task_Init(void const * argument)
 {
   /* USER CODE BEGIN Task_Init */
   Task_Board_Init();
-  UART_ServiceInit();
   vTaskDelete(NULL);
   /* USER CODE END Task_Init */
 }
@@ -314,8 +318,8 @@ void Task_Encoder_Calib(void const * argument)
   /* Infinite loop */
   for(;;)
   {
+    /*blocks on the calibration request queue: no 1 ms polling any more*/
     Calib_Encoder_Service();
-    osDelay(1);
   }
   /* USER CODE END Task_Encoder_Calib */
 }

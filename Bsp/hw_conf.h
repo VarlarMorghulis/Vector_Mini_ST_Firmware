@@ -19,7 +19,7 @@
 #define SENSING_CURR_FACTOR		(float)(3.3f / 4095.0f / CURRENT_AMP_GAIN / SENSING_RES)
 
 /*bus voltagge R1 R2 (kohm)*/
-#define VBUS_R1					10.0f
+#define VBUS_R1					15.0f
 #define VBUS_R2					1.0f
 /*bus voltage sensing factor (adc value/V)*/
 #define SENSING_VBUS_FACTOR    	(float)(3.3f / 4095.0f * (VBUS_R1 + VBUS_R2) / VBUS_R2)

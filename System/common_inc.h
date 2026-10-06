@@ -41,6 +41,7 @@
 #include "foc_sensorless.h"
 #include "foc_calibration.h"
 #include "foc_param.h"
+#include "foc_mtpa_fw.h"
 #include "foc_pid.h"
 #include "foc_traptraj.h"
 #include "foc_run.h"

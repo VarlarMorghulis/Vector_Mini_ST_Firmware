@@ -37,4 +37,9 @@ void Board_Init(void)
 	
 	/*CAN1 filter init*/
 	FDCAN1_Param_Init();
+
+	/*UART service goes last: UART_Rx/UART_Tx run at AboveNormal and preempt this
+	  Idle-priority task, so the RX DMA must not be armed until every parameter a
+	  command can touch has been initialized above.*/
+	UART_ServiceInit();
 }

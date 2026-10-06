@@ -18,7 +18,7 @@
           <Vendor>STMicroelectronics</Vendor>
           <PackID>Keil.STM32G4xx_DFP.2.0.0</PackID>
           <PackURL>https://www.keil.com/pack/</PackURL>
-          <Cpu>IRAM(0x20000000-0x20007FFF) IROM(0x8008000-0x801BFFF)  CLOCK(8000000) FPU2 CPUTYPE("Cortex-M4") TZ</Cpu>
+          <Cpu>IRAM(0x20000000-0x20007FFF) IROM(0x8005000-0x801D7FF)  CLOCK(8000000) FPU2 CPUTYPE("Cortex-M4") TZ</Cpu>
           <FlashUtilSpec></FlashUtilSpec>
           <StartupFile></StartupFile>
           <FlashDriverDll></FlashDriverDll>
@@ -250,8 +250,8 @@
               </IRAM>
               <IROM>
                 <Type>1</Type>
-                <StartAddress>0x8008000</StartAddress>
-                <Size>0x14000</Size>
+                <StartAddress>0x8005000</StartAddress>
+                <Size>0x18800</Size>
               </IROM>
               <XRAM>
                 <Type>0</Type>
@@ -275,8 +275,8 @@
               </OCR_RVCT3>
               <OCR_RVCT4>
                 <Type>1</Type>
-                <StartAddress>0x8008000</StartAddress>
-                <Size>0x14000</Size>
+                <StartAddress>0x8005000</StartAddress>
+                <Size>0x18800</Size>
               </OCR_RVCT4>
               <OCR_RVCT5>
                 <Type>1</Type>
@@ -675,6 +675,11 @@
               <FileName>foc_param.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\Foc\foc_param.c</FilePath>
+            </File>
+            <File>
+              <FileName>foc_mtpa_fw.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Foc\foc_mtpa_fw.c</FilePath>
             </File>
             <File>
               <FileName>foc_pid.c</FileName>

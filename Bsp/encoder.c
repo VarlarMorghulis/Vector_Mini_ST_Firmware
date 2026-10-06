@@ -47,7 +47,6 @@ void Encoder_ParamInit(Encoder_TypeDef *Encoder)
 			enc_spi->Init.DataSize = SPI_DATASIZE_16BIT;
 			enc_spi->Init.CLKPolarity = SPI_POLARITY_LOW;
 			enc_spi->Init.CLKPhase = SPI_PHASE_2EDGE;
-			enc_spi->Init.BaudRatePrescaler = SPI_BAUDRATEPRESCALER_32;
 		
 			Encoder->resolution = 15;
 			Encoder->cpr = 32768;
@@ -58,7 +57,6 @@ void Encoder_ParamInit(Encoder_TypeDef *Encoder)
 			enc_spi->Init.DataSize = SPI_DATASIZE_16BIT;
 			enc_spi->Init.CLKPolarity = SPI_POLARITY_HIGH;
 			enc_spi->Init.CLKPhase = SPI_PHASE_2EDGE;
-			enc_spi->Init.BaudRatePrescaler = SPI_BAUDRATEPRESCALER_32;
 		
 			Encoder->resolution = 14;
 			Encoder->cpr = 16384;
@@ -69,7 +67,6 @@ void Encoder_ParamInit(Encoder_TypeDef *Encoder)
 			enc_spi->Init.DataSize = SPI_DATASIZE_16BIT;
 			enc_spi->Init.CLKPolarity = SPI_POLARITY_LOW;
 			enc_spi->Init.CLKPhase = SPI_PHASE_2EDGE;
-			enc_spi->Init.BaudRatePrescaler = SPI_BAUDRATEPRESCALER_16;
 		
 			Encoder->resolution = 14;
 			Encoder->cpr = 16384;
@@ -77,6 +74,21 @@ void Encoder_ParamInit(Encoder_TypeDef *Encoder)
 		break;
 		
 		default:break;
+	}
+	
+	switch(Encoder->spi_baudrate)
+	{
+		case SPI_10_63_Mbps:
+			enc_spi->Init.BaudRatePrescaler = SPI_BAUDRATEPRESCALER_16;
+		break;
+		
+		case SPI_5_31_Mbps:
+			enc_spi->Init.BaudRatePrescaler = SPI_BAUDRATEPRESCALER_32;
+		break;
+		
+		case SPI_2_66_Mbps:
+			enc_spi->Init.BaudRatePrescaler = SPI_BAUDRATEPRESCALER_64;
+		break;
 	}
 	
 	if (HAL_SPI_Init(enc_spi) != HAL_OK)
@@ -355,9 +367,6 @@ uint16_t ReadMT6701_Raw(Encoder_Source source)
  **/
 static bool ReadSPIEncoder_Checked(Encoder_TypeDef *Encoder, uint16_t *encoder_raw)
 {
-	if(Encoder == NULL || encoder_raw == NULL)
-		return false;
-
 	switch(Encoder->type)
 	{
 		case TLE5012B:
@@ -589,6 +598,9 @@ void Encoder_ChangeDetect(Encoder_TypeDef *Encoder1, Encoder_TypeDef *Encoder2)
 	static Encoder_Type Encoder1_type_last;
 	static Encoder_Type Encoder2_type_last;
 	
+	static SPI_BaudRate Encoder1_SPI_BaudRate_last;
+	static SPI_BaudRate Encoder2_SPI_BaudRate_last;
+	
 	if(Encoder1->type != Encoder1_type_last)
 	{
 		Encoder_ParamInit(Encoder1);
@@ -597,9 +609,19 @@ void Encoder_ChangeDetect(Encoder_TypeDef *Encoder1, Encoder_TypeDef *Encoder2)
 	{
 		Encoder_ParamInit(Encoder2);
 	}
+	if(Encoder1->spi_baudrate != Encoder1_SPI_BaudRate_last)
+	{
+		Encoder_ParamInit(Encoder1);
+	}
+	if(Encoder2->spi_baudrate != Encoder2_SPI_BaudRate_last)
+	{
+		Encoder_ParamInit(Encoder2);
+	}
 	
 	Encoder1_type_last = Encoder1->type;
 	Encoder2_type_last = Encoder2->type;
+	Encoder1_SPI_BaudRate_last = Encoder1->spi_baudrate;
+	Encoder2_SPI_BaudRate_last = Encoder2->spi_baudrate;
 }
 
 /**

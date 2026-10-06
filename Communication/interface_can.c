@@ -80,7 +80,10 @@ static void FDCAN1_StartWithNotification(void)
  **/
 void FDCAN1_Param_Init(void)
 {
-	CANMsg.baudrate = 1000;
+	/* Parameter defaults/Flash are loaded before Board_Init reaches this point. */
+	if(CANMsg.baudrate < 100U || CANMsg.baudrate > 5000U)
+		CANMsg.baudrate = 100U;
+	FDCAN1_ConfigBitTiming();
 	FDCAN1_ConfigFilter();
 	FDCAN1_StartWithNotification();
 	CAN_BaudrateLast = CANMsg.baudrate;
@@ -220,10 +223,10 @@ void CAN_ReceiveMessage_Update(CAN_PARAM_ID param_id, float data)
 		case CAN_SET_CURRENT:
 			ModeSwitch_Handle(Current_Mode);
 			if(fast_abs(data) <= MotorLimit.max_phase_current)
-				MotorControl.iqRef = data;
+				MotorControl.is_ref = data;
 		break;
 		case CAN_GET_CURRENT_SET:
-			CAN_SendMessage_Update(CAN_GET_CURRENT_SET, MotorControl.iqRef);
+			CAN_SendMessage_Update(CAN_GET_CURRENT_SET, MotorControl.iq_ref);
 		break;
 				
 		case CAN_SET_SPEED:

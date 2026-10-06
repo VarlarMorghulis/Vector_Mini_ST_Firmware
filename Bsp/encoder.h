@@ -27,11 +27,19 @@ typedef enum
 	ENCODER_ENABLE = 1
 }Encoder_Enable;
 
+typedef enum
+{
+	SPI_10_63_Mbps,
+	SPI_5_31_Mbps,
+	SPI_2_66_Mbps
+}SPI_BaudRate;
+
 typedef struct
 {
 	Encoder_Type type;
 	Encoder_Enable enable;
 	Encoder_Source source;
+	SPI_BaudRate spi_baudrate;
 	
 	int resolution;
 	
