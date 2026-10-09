@@ -71,21 +71,8 @@ typedef enum
 	
 }CalibStep_TyepeDef;
 
-/*Requests produced by the FOC ISR and consumed by the Encoder_Calib task.
-  They travel through a one-deep overwrite queue: the newest request always
-  wins, so an abort supersedes a still-pending allocate/free and the queue can
-  never fill up.*/
-typedef enum
-{
-	CALIB_REQ_ALLOC = 0,	/*allocate p_error_arr, then release the ISR from CS_ENCODER_HEAP_MALLOC*/
-	CALIB_REQ_FREE,			/*free p_error_arr*/
-	CALIB_REQ_ABORT,		/*free p_error_arr if still held, after the state machine was reset*/
-}Calib_Encoder_Req_TypeDef;
-
 void Task_Calib_R_L_Flux(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, MotorLimit_TypeDef *MotorLimit);
 void Task_Calib_Encoder(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, Encoder_TypeDef *Encoder);
-void Calib_Encoder_RequestAlloc(void);
-void Calib_Encoder_RequestFree(void);
 void Calib_Abort(void);
 void Calib_Encoder_Service(void);
 

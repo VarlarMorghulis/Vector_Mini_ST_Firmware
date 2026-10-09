@@ -3,8 +3,7 @@
 #include <stdbool.h>
 #include <string.h>
 #include "FreeRTOS.h"
-#include "cmsis_os.h"
-#include "queue.h"
+#include "task.h"
 #include "utils.h"
 #include "foc_errhandle.h"
 #include "hw_conf.h"
@@ -26,56 +25,24 @@ volatile CalibStep_TyepeDef CalibStep = CS_NULL;
 extern MotorControl_TypeDef MotorControl;
 extern MotorLimit_TypeDef MotorLimit;
 
-/*The FOC ISR runs at 20 kHz and must not touch the RTOS heap, so the buffer is
-  allocated and freed by Task_Encoder_Calib. The ISR only posts a request and,
-  for the allocation, waits in CS_ENCODER_HEAP_MALLOC until the task publishes
-  the buffer through CalibStep. A blocking queue replaces the old 1 ms polling:
-  the task sleeps until there is real work and wakes in the same ISR exit that
-  posted the request. The queue is created by CubeMX, depth 1, see
-  FREERTOS.Queues01 in Vector_Mini_ST.ioc.*/
-extern osMessageQId Calib_Encoder_ReqQueueHandle;
+typedef enum
+{
+	CALIB_REQ_NONE = 0,
+	CALIB_REQ_ALLOC,
+	CALIB_REQ_FREE,
+	CALIB_REQ_ABORT,
+}Calib_Encoder_Req_TypeDef;
+
+/*The FOC ISR runs at 20 kHz and must not touch the RTOS heap. The low-rate
+  calibration task performs the allocation and release.*/
+static volatile Calib_Encoder_Req_TypeDef Calib_Encoder_PendingRequest = CALIB_REQ_NONE;
 
 /**
-	* @brief  Post a calibration request, from task or ISR context
-			The queue is one deep, so the newest request overwrites the pending
-			one: an abort supersedes a still-unserviced allocate/free.
+	* @brief  Post the newest calibration request, from task or ISR context
  **/
-static void Calib_Encoder_PostRequest(Calib_Encoder_Req_TypeDef request)
+static void Calib_Encoder_Request(Calib_Encoder_Req_TypeDef request)
 {
-	if(Calib_Encoder_ReqQueueHandle == NULL)
-		return;
-
-	if(xPortIsInsideInterrupt() != pdFALSE)
-	{
-		BaseType_t higher_priority_task_woken = pdFALSE;
-
-		configASSERT(xQueueOverwriteFromISR(Calib_Encoder_ReqQueueHandle, &request,
-		                                    &higher_priority_task_woken) == pdPASS);
-		portYIELD_FROM_ISR(higher_priority_task_woken);
-	}
-	else
-	{
-		configASSERT(xQueueOverwrite(Calib_Encoder_ReqQueueHandle, &request) == pdPASS);
-	}
-}
-
-/**
-	* @brief  Ask Task_Encoder_Calib to allocate the encoder error buffer.
-			Called from the FOC ISR, which then waits in CS_ENCODER_HEAP_MALLOC
-			for the buffer to be handed over.
- **/
-void Calib_Encoder_RequestAlloc(void)
-{
-	Calib_Encoder_PostRequest(CALIB_REQ_ALLOC);
-}
-
-/**
-	* @brief  Ask Task_Encoder_Calib to release the encoder error buffer.
-			Called from the FOC ISR once the calibration samples are consumed.
- **/
-void Calib_Encoder_RequestFree(void)
-{
-	Calib_Encoder_PostRequest(CALIB_REQ_FREE);
+	Calib_Encoder_PendingRequest = request;
 }
 
 /**
@@ -86,21 +53,24 @@ void Calib_Abort(void)
 	/*Reset synchronously so the ISR stops stepping the state machine right away;
 	  the buffer itself is released by Calib_Encoder_Service() in task context.*/
 	CalibStep = CS_NULL;
-	Calib_Encoder_PostRequest(CALIB_REQ_ABORT);
+	Calib_Encoder_Request(CALIB_REQ_ABORT);
 }
 
 /**
 	* @brief  Allocate and release encoder calibration buffer outside FOC IRQ.
-			Blocks until a request is posted, so it costs no CPU while idle.
  **/
 void Calib_Encoder_Service(void)
 {
 	Calib_Encoder_Req_TypeDef request;
 
-	if(Calib_Encoder_ReqQueueHandle == NULL)
-		return;
+	/*Clear before processing so a request posted while the heap operation runs
+	  remains pending for the next service pass.*/
+	taskENTER_CRITICAL();
+	request = Calib_Encoder_PendingRequest;
+	Calib_Encoder_PendingRequest = CALIB_REQ_NONE;
+	taskEXIT_CRITICAL();
 
-	if(xQueueReceive(Calib_Encoder_ReqQueueHandle, &request, portMAX_DELAY) != pdPASS)
+	if(request == CALIB_REQ_NONE)
 		return;
 
 	switch(request)
@@ -781,7 +751,7 @@ void Task_Calib_Encoder(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, En
 			{
 				/*allocate outside the ISR and wait here until Calib_Encoder_Service()
 				  publishes the buffer through CalibStep*/
-				Calib_Encoder_RequestAlloc();
+				Calib_Encoder_Request(CALIB_REQ_ALLOC);
 				CalibStep = CS_ENCODER_HEAP_MALLOC;
 			}
 			else
@@ -904,7 +874,7 @@ void Task_Calib_Encoder(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, En
 			CalibStep             = CS_NULL;
 			PWM_TurnOnHighSides();
 			Set_ModeNow(Save_Param);
-			Calib_Encoder_RequestFree();
+			Calib_Encoder_Request(CALIB_REQ_FREE);
 		}
 		break;
 

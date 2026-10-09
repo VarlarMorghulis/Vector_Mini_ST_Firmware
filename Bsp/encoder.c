@@ -399,6 +399,7 @@ uint16_t ReadSPIEncoder_Raw(Encoder_TypeDef *Encoder)
  **/
 void Encoder_Update(MotorControl_TypeDef *MotorControl, Encoder_TypeDef *Encoder)
 {
+	bool encoder_calibrating;
 	uint16_t raw_sample;
 	int off_bit;
 	int off_1;
@@ -411,17 +412,27 @@ void Encoder_Update(MotorControl_TypeDef *MotorControl, Encoder_TypeDef *Encoder
 		return;
 	if(!ReadSPIEncoder_Checked(Encoder, &raw_sample))
 		return;
+	encoder_calibrating = (MotorControl->ModeNow == Calib_EncoderOffset);
 	if(Encoder->dir == -1)
 		raw_sample = (raw_sample == 0U) ? 0U : (uint16_t)(Encoder->cpr - raw_sample);
 
-	/* Linearization is calculated on the candidate sample before it is committed. */
-	off_bit = Encoder->resolution - 7;
-	off_1 = Encoder->offset_lut[raw_sample >> off_bit];
-	off_2 = Encoder->offset_lut[((raw_sample >> off_bit) + 1U) % 128U];
-	off_interp = off_1
+	if(encoder_calibrating)
+	{
+		/*The sweep needs the latest raw angle and must not depend on an old LUT.*/
+		Encoder->raw = raw_sample;
+		count = (int)raw_sample;
+	}
+	else
+	{
+		/*Linearization is calculated on the candidate sample before it is committed.*/
+		off_bit = Encoder->resolution - 7;
+		off_1 = Encoder->offset_lut[raw_sample >> off_bit];
+		off_2 = Encoder->offset_lut[((raw_sample >> off_bit) + 1U) % 128U];
+		off_interp = off_1
 				 + ((off_2 - off_1) * (raw_sample - ((raw_sample >> off_bit) << off_bit))
 				 >> off_bit);
-	count = (int)raw_sample - off_interp;
+		count = (int)raw_sample - off_interp;
+	}
 	while(count >= Encoder->cpr)
 		count -= Encoder->cpr;
 	while(count < 0)
@@ -436,7 +447,8 @@ void Encoder_Update(MotorControl_TypeDef *MotorControl, Encoder_TypeDef *Encoder
 	/*glitch rejection: no real rotor moves a quarter turn within one control
 	period, so a bigger wrapped step means a corrupted SPI sample - drop it and
 	resync from the next sample instead of kicking the PLL velocity estimate*/
-	if(delta_count > (Encoder->cpr >> 2) || delta_count < -(Encoder->cpr >> 2))
+	if(!encoder_calibrating &&
+	   (delta_count > (Encoder->cpr >> 2) || delta_count < -(Encoder->cpr >> 2)))
 	{
 		Encoder->count_in_cpr_prev = count;
 		return;

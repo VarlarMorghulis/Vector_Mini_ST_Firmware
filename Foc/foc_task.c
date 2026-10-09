@@ -102,6 +102,7 @@ void FOC20kHzIRQHandler(void)
 	
 	if(ModeLast != Motor_Disable && MotorControl.ModeNow == Motor_Disable) 
 	{
+		Sweep_Abort(SWEEP_DONE_FAULT);
 		Clear_RunningData();
 		Stop_PWM_Generate();
 	}
@@ -112,6 +113,10 @@ void FOC20kHzIRQHandler(void)
 	}
 	
 	Detect_Mode_Error_Change();
+	
+	/*Any fault must drop the excitation immediately, not at the next host poll.*/
+	if(MotorControl.ErrorNow != No_Error && Sweep.active)
+		Sweep_Abort(SWEEP_DONE_FAULT);
 	
 	ModeLast  = MotorControl.ModeNow;
 	ErrorLast = MotorControl.ErrorNow;

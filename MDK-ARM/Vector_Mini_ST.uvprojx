@@ -692,6 +692,11 @@
               <FilePath>..\Foc\foc_run.c</FilePath>
             </File>
             <File>
+              <FileName>foc_sweep.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Foc\foc_sweep.c</FilePath>
+            </File>
+            <File>
               <FileName>foc_traptraj.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\Foc\foc_traptraj.c</FilePath>

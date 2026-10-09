@@ -45,6 +45,7 @@
 #include "foc_pid.h"
 #include "foc_traptraj.h"
 #include "foc_run.h"
+#include "foc_sweep.h"
 #include "foc_errhandle.h"
 #include "foc_task.h"
 

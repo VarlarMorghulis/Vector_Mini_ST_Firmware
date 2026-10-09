@@ -10,7 +10,10 @@
 #include "encoder.h"
 #include "foc_algorithm.h"
 #include "foc_errhandle.h"
+#include "foc_sweep.h"
+#include "hw_conf.h"
 #include "utils.h"
+#include <math.h>
 #include <string.h>
 
 #define USB_TX_MESSAGE_TIMEOUT_MS     20U
@@ -20,6 +23,18 @@
 #define USB_STREAM_PERIOD_US          1000U
 #define USB_STREAM_CAPTURE_DIVIDER    20U
 #define USB_STREAM_RING_CAPACITY      16U
+#define USB_SWEEP_RING_CAPACITY       16U
+
+typedef struct
+{
+	uint8_t  idx;
+	uint8_t  mode;
+	uint16_t total;
+	float    freq_hz;
+	float    re;
+	float    im;
+	float    amp;
+}USBSweepPoint_TypeDef;
 
 #define VL_SOF0                       0xA5U
 #define VL_SOF1                       0x5AU
@@ -72,6 +87,14 @@ static USBStreamSnapshot_TypeDef USB_StreamRing[USB_STREAM_RING_CAPACITY];
 static volatile uint8_t USB_StreamRingRead;
 static volatile uint8_t USB_StreamRingWrite;
 
+static USBSweepPoint_TypeDef USB_SweepRing[USB_SWEEP_RING_CAPACITY];
+static volatile uint8_t USB_SweepRingRead;
+static volatile uint8_t USB_SweepRingWrite;
+static volatile bool USB_SweepDonePending;
+static volatile uint8_t USB_SweepDoneReason;
+static volatile uint8_t USB_SweepDoneReported;
+static volatile uint8_t USB_SweepFlags;
+
 extern osMessageQId USB_TxEvent_QueueHandle;
 extern osSemaphoreId USB_TxDone_SemaphoreHandle;
 extern osMessageQId USB_ControlTxQueueHandle;
@@ -120,6 +143,78 @@ static bool USB_StreamRingPop(USBStreamSnapshot_TypeDef *snapshot)
 	__DMB();
 	USB_StreamRingRead = (uint8_t)((read_index + 1U) % USB_STREAM_RING_CAPACITY);
 	return true;
+}
+
+static void USB_SweepRingReset(void)
+{
+	const uint32_t primask = __get_PRIMASK();
+	__disable_irq();
+	USB_SweepRingRead = USB_SweepRingWrite;
+	USB_SweepDonePending = false;
+	__DMB();
+	if(primask == 0U)
+		__enable_irq();
+}
+
+static bool USB_SweepRingPushFromIRQ(const USBSweepPoint_TypeDef *point)
+{
+	uint8_t write_index = USB_SweepRingWrite;
+	uint8_t next_index = (uint8_t)((write_index + 1U) % USB_SWEEP_RING_CAPACITY);
+
+	if(next_index == USB_SweepRingRead)
+		return false;
+	USB_SweepRing[write_index] = *point;
+	__DMB();
+	USB_SweepRingWrite = next_index;
+	return true;
+}
+
+static bool USB_SweepRingPop(USBSweepPoint_TypeDef *point)
+{
+	uint8_t read_index = USB_SweepRingRead;
+
+	if(read_index == USB_SweepRingWrite)
+		return false;
+	*point = USB_SweepRing[read_index];
+	__DMB();
+	USB_SweepRingRead = (uint8_t)((read_index + 1U) % USB_SWEEP_RING_CAPACITY);
+	return true;
+}
+
+/**
+	* @brief  Queue one finished sweep point. Runs in FOC ISR context, so it only
+	*         copies into the ring; gain/phase are resolved by the TX task.
+ **/
+static void USB_SweepReportPointIRQ(uint8_t idx,
+									uint8_t mode,
+									uint16_t total,
+									float freq_hz,
+									float re,
+									float im,
+									float amp)
+{
+	USBSweepPoint_TypeDef point;
+
+	point.idx = idx;
+	point.mode = mode;
+	point.total = total;
+	point.freq_hz = freq_hz;
+	point.re = re;
+	point.im = im;
+	point.amp = amp;
+	(void)USB_SweepRingPushFromIRQ(&point);
+}
+
+/**
+	* @brief  Record that the sweep stopped. May be called from ISR or task
+	*         context; the TX task turns it into one SWEEP_DONE frame.
+ **/
+static void USB_SweepReportDoneIRQ(uint8_t reason, uint8_t reported)
+{
+	USB_SweepDoneReason = reason;
+	USB_SweepDoneReported = reported;
+	__DMB();
+	USB_SweepDonePending = true;
 }
 
 static void USB_WriteU16(uint8_t *data, uint16_t value)
@@ -326,6 +421,10 @@ void USB_DisconnectSafetyTask(void const *argument)
 		if(Get_ModeNow() != Motor_Disable)
 			Set_ModeNow(Motor_Disable);
 		taskEXIT_CRITICAL();
+
+		/*The link is gone, so nothing can stop the excitation any more; drop it
+		  here rather than waiting for the FOC fault hook.*/
+		Sweep_Abort(SWEEP_DONE_DISCONNECTED);
 	}
 }
 
@@ -550,6 +649,102 @@ static void USB_HandleStreamRequest(uint8_t seq,
 	(void)USB_QueueStreamConfigResponse(seq, true, VL_STATUS_OK);
 }
 
+static bool USB_QueueSweepConfigResponse(uint8_t seq, bool accepted, uint8_t status, uint8_t mode)
+{
+	uint8_t payload[10];
+	uint8_t frame[20];
+	uint8_t type = VL_TYPE_SWEEP | VL_FLAG_IS_RESP;
+	uint16_t length;
+
+	if(status != VL_STATUS_OK)
+		type |= VL_FLAG_ERROR;
+
+	payload[0] = accepted ? 1U : 0U;
+	payload[1] = mode;
+	payload[2] = Sweep.active ? 1U : 0U;
+	payload[3] = 0U;
+	USB_WriteU16(&payload[4], Sweep.point_count);
+	memcpy(&payload[6], &Sweep.start_freq, sizeof(float));
+	length = USB_BuildFrame(frame, type, seq, VL_OP_SWEEP_CFG_RESP, status, payload, sizeof(payload));
+	return USB_QueueControlFrame(frame, length);
+}
+
+/**
+	* @brief  Handle a SWEEP_START/SWEEP_STOP request from the host
+	* @note   Runs in the USB receive task. The sweep configuration itself arrives
+	*         through ordinary PARAM writes beforehand, mirroring how the debug
+	*         page configures a mode before pressing Run.
+ **/
+static void USB_HandleSweepRequest(uint8_t seq,
+							 uint8_t op,
+							 const uint8_t *payload,
+							 uint8_t payload_len)
+{
+	uint8_t mode;
+
+	USB_LastActivityTick = HAL_GetTick();
+
+	if(op == VL_OP_SWEEP_STOP)
+	{
+		if(payload_len != 0U)
+		{
+			(void)USB_QueueSweepConfigResponse(seq, false, VL_STATUS_BAD_FRAME, Sweep.mode);
+			return;
+		}
+		Sweep_Abort(SWEEP_DONE_STOPPED);
+		(void)USB_QueueSweepConfigResponse(seq, true, VL_STATUS_OK, Sweep.mode);
+		return;
+	}
+
+	if(op != VL_OP_SWEEP_START || payload == NULL || payload_len != 2U)
+	{
+		(void)USB_QueueSweepConfigResponse(seq, false, VL_STATUS_UNKNOWN_OP, Sweep.mode);
+		return;
+	}
+
+	mode = payload[0];
+	if(mode == SWEEP_MODE_CURRENT)
+	{
+		if(MotorControl.ModeNow != Current_Mode)
+		{
+			(void)USB_QueueSweepConfigResponse(seq, false, VL_STATUS_BUSY, mode);
+			return;
+		}
+		/*With MTPA/field-weakening active the dq split overwrites is_ref, so the
+		  injected excitation would never reach the current loop.*/
+		if(MotorControl.isUseMTPA_FW)
+		{
+			(void)USB_QueueSweepConfigResponse(seq, false, VL_STATUS_WRITE_DENIED, mode);
+			return;
+		}
+	}
+	else if(mode == SWEEP_MODE_SPEED)
+	{
+		if(MotorControl.ModeNow != Speed_Mode)
+		{
+			(void)USB_QueueSweepConfigResponse(seq, false, VL_STATUS_BUSY, mode);
+			return;
+		}
+	}
+	else
+	{
+		(void)USB_QueueSweepConfigResponse(seq, false, VL_STATUS_OUT_OF_RANGE, mode);
+		return;
+	}
+
+	/*Drop stale results so the ring only ever carries the current sweep.*/
+	USB_SweepRingReset();
+	USB_SweepFlags = payload[1];
+
+	if(!Sweep_Start(mode, payload[1]))
+	{
+		(void)USB_QueueSweepConfigResponse(seq, false, VL_STATUS_OUT_OF_RANGE, mode);
+		return;
+	}
+
+	(void)USB_QueueSweepConfigResponse(seq, true, VL_STATUS_OK, mode);
+}
+
 bool USB_SendStatusEvent(uint8_t mode, uint8_t error)
 {
 	uint8_t payload[4] = {mode, error, 0U, 0U};
@@ -577,10 +772,12 @@ static void USB_RequestEnterBootloader(uint8_t seq, uint8_t op)
 
 void USB_ServiceInit(void)
 {
+	Sweep_Init(USB_SweepReportPointIRQ, USB_SweepReportDoneIRQ);
 	VectorLink_Init(USB_RequestEnterBootloader,
 					USB_SendParamValueResponse,
 					USB_SendParamStatusResponse,
-					USB_HandleStreamRequest);
+					USB_HandleStreamRequest,
+					USB_HandleSweepRequest);
 }
 
 void USB_RxIRQHandler(uint8_t *data, uint16_t length)
@@ -662,6 +859,7 @@ bool USB_TxTaskService(void)
 {
 	USBControlFrame_TypeDef control;
 	USBStreamSnapshot_TypeDef snapshot;
+	USBSweepPoint_TypeDef sweep_point;
 	uint8_t payload[12U + 4U * USB_STREAM_MAX_CHANNELS];
 	uint8_t frame[56];
 	uint8_t valid_mask = 0U;
@@ -675,6 +873,61 @@ bool USB_TxTaskService(void)
 	if(USB_ControlTxQueueHandle != NULL &&
 	   xQueueReceive(USB_ControlTxQueueHandle, &control, 0U) == pdPASS)
 		return USB_TxWrite(control.data, control.length, USB_TX_MESSAGE_TIMEOUT_MS);
+
+	/*Sweep results are resolved here rather than in the FOC ISR: the logarithm
+	  and arctangent stay out of the 20 kHz path. One point per call keeps the
+	  sweep and the waveform stream interleaved fairly.*/
+	if(USB_SweepRingPop(&sweep_point))
+	{
+		const float mag = sqrtf(sweep_point.re * sweep_point.re +
+								sweep_point.im * sweep_point.im);
+		float gain_db = (sweep_point.amp > 0.0f && mag > 0.0f)
+							? (20.0f * log10f(mag / sweep_point.amp))
+							: -300.0f;
+		float phase_deg = atan2f(sweep_point.re, sweep_point.im) * (180.0f / _PI);
+		uint16_t frame_len;
+
+		if((USB_SweepFlags & SWEEP_FLAG_PHASE_COMP) != 0U)
+		{
+			const float ts = (sweep_point.mode == SWEEP_MODE_SPEED) ? Speed_Ts : Current_Ts;
+			phase_deg += 360.0f * sweep_point.freq_hz * SWEEP_LOOP_DELAY_TS * ts;
+		}
+
+		payload[0] = sweep_point.idx;
+		payload[1] = sweep_point.mode;
+		USB_WriteU16(&payload[2], sweep_point.total);
+		memcpy(&payload[4], &sweep_point.freq_hz, sizeof(float));
+		memcpy(&payload[8], &gain_db, sizeof(float));
+		memcpy(&payload[12], &phase_deg, sizeof(float));
+
+		frame_len = USB_BuildFrame(frame,
+								   VL_TYPE_SWEEP | VL_FLAG_IS_RESP,
+								   0U,
+								   VL_OP_SWEEP_RESULT,
+								   VL_STATUS_OK,
+								   payload,
+								   16U);
+		return USB_TxWrite(frame, frame_len, USB_TX_MESSAGE_TIMEOUT_MS);
+	}
+
+	if(USB_SweepDonePending)
+	{
+		uint16_t frame_len;
+
+		payload[0] = USB_SweepDoneReason;
+		payload[1] = USB_SweepDoneReported;
+		payload[2] = 0U;
+		payload[3] = 0U;
+		USB_SweepDonePending = false;
+		frame_len = USB_BuildFrame(frame,
+								   VL_TYPE_SWEEP | VL_FLAG_IS_RESP,
+								   0U,
+								   VL_OP_SWEEP_DONE,
+								   VL_STATUS_OK,
+								   payload,
+								   4U);
+		return USB_TxWrite(frame, frame_len, USB_TX_MESSAGE_TIMEOUT_MS);
+	}
 
 	if(!USB_StreamActive || !USB_StreamRingPop(&snapshot))
 		return false;

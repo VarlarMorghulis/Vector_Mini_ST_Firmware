@@ -86,7 +86,24 @@ void Param_Return_Default(void)
 	MotorLimit.max_speed 				= 300.0f * _2PI;
 	MotorLimit.max_temp 				= 90.0f;
 	MotorLimit.can_hb_timeout 			= 0;
-	
+
+	/*closed-loop bandwidth sweep settings; RAM only, mirroring the analysis
+	  section of the Vector Link parameter table*/
+	Sweep.iq_dc							= 5.0f;
+	Sweep.iq_amp						= 1.0f;
+	Sweep.spd_dc						= 0.0f;
+	Sweep.spd_amp						= 0.0f;
+	Sweep.cur_f_start					= 1.0f;
+	Sweep.cur_f_end						= 1000.0f;
+	Sweep.cur_points					= 30U;
+	Sweep.cur_settle					= 5U;
+	Sweep.cur_integ						= 10U;
+	Sweep.spd_f_start					= 0.5f;
+	Sweep.spd_f_end						= 200.0f;
+	Sweep.spd_points					= 20U;
+	Sweep.spd_settle					= 5U;
+	Sweep.spd_integ						= 10U;
+
 	MotorControl.ModeNow = Save_Param;
 }
 

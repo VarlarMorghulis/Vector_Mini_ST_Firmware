@@ -1,6 +1,7 @@
 #include "foc_run.h"
 
 #include "common_inc.h"
+#include "foc_sweep.h"
 
 extern MotorLimit_TypeDef MotorLimit;
 
@@ -11,6 +12,11 @@ extern MotorLimit_TypeDef MotorLimit;
  **/
 void Task_Current_Mode(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl)
 {
+	/*The bandwidth sweep writes its DC + sine excitation into is_ref before the
+	  dq split, so the current loop stays closed around the injected signal.*/
+	if(Sweep.active)
+		Sweep_CurrentStep(FOC, MotorControl);
+
 	if(MotorControl->isUseMTPA_FW)
 		MTPA_FW_Update(FOC, MotorControl, MotorLimit.max_phase_current, Current_Ts);
 	else
@@ -63,6 +69,10 @@ void Task_Speed_Mode(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, PID_T
 		PID->Kp = MotorControl->speed_Kp;
 		PID->Ki = MotorControl->speed_Ki;
 		PID->fbk_value = FOC->vel_m;
+		/*Inject after the ramp block: overwriting speedShadow here keeps the
+		  ramp from low-passing the excitation and skewing the phase.*/
+		if(Sweep.active)
+			Sweep_SpeedStep(FOC, MotorControl);
 		PID->ref_value  = MotorControl->speedShadow;
 		
 		MotorControl->is_ref = Speed_PI_Ctrl(PID) * MotorControl->current_output_limit;

@@ -6,6 +6,7 @@
 #include "foc_algorithm.h"
 #include "foc_mtpa_fw.h"
 #include "foc_errhandle.h"
+#include "foc_sweep.h"
 #include "interface_can.h"
 #include "utils.h"
 #include <string.h>
@@ -40,6 +41,7 @@ static VL_EnterBootCallback VL_EnterBoot;
 static VL_SendParamValueCallback VL_SendParamValue;
 static VL_SendParamStatusCallback VL_SendParamStatus;
 static VL_StreamRequestCallback VL_StreamRequest;
+static VL_SweepRequestCallback VL_SweepRequest;
 
 extern MotorControl_TypeDef MotorControl;
 extern MotorLimit_TypeDef MotorLimit;
@@ -85,12 +87,14 @@ uint16_t VectorLink_Crc16Ccitt(const uint8_t *data, uint16_t len)
 void VectorLink_Init(VL_EnterBootCallback enter_boot,
 					 VL_SendParamValueCallback send_param_value,
 					 VL_SendParamStatusCallback send_param_status,
-					 VL_StreamRequestCallback stream_request)
+					 VL_StreamRequestCallback stream_request,
+					 VL_SweepRequestCallback sweep_request)
 {
 	VL_EnterBoot = enter_boot;
 	VL_SendParamValue = send_param_value;
 	VL_SendParamStatus = send_param_status;
 	VL_StreamRequest = stream_request;
+	VL_SweepRequest = sweep_request;
 	VL_RxLen = 0U;
 }
 
@@ -245,6 +249,50 @@ static VL_Status_TypeDef VL_WriteParam(uint16_t param_id, float value)
 			if(External_Encoder.one_by_cpr<=0 || External_Encoder.cpr<=0) return VL_STATUS_OUT_OF_RANGE;
 			int_value=(int32_t)(value/External_Encoder.one_by_cpr + ((value>=0)?0.5f:-0.5f));
 			if(int_value < -External_Encoder.cpr || int_value > External_Encoder.cpr) return VL_STATUS_OUT_OF_RANGE; External_Encoder.zero_count=int_value; return VL_STATUS_OK;
+		/*closed-loop bandwidth sweep configuration; kept in RAM, so it may be
+		  prepared while the motor is already running*/
+		case VL_PARAM_ANALYSIS_IQ_REF_DC:
+			if(value < 0.0f || value > 25.0f) return VL_STATUS_OUT_OF_RANGE;
+			Sweep.iq_dc = value; return VL_STATUS_OK;
+		case VL_PARAM_ANALYSIS_IQ_REF_SIN:
+			if(value < 0.0f || value > 5.0f) return VL_STATUS_OUT_OF_RANGE;
+			Sweep.iq_amp = value; return VL_STATUS_OK;
+		case VL_PARAM_ANALYSIS_SPEED_REF_DC:
+			if(fast_abs(value) > MotorLimit.max_speed/_2PI) return VL_STATUS_OUT_OF_RANGE;
+			Sweep.spd_dc = value*_2PI; return VL_STATUS_OK;
+		case VL_PARAM_ANALYSIS_SPEED_REF_SIN:
+			if(value < 0.0f || value > MotorLimit.max_speed/_2PI) return VL_STATUS_OUT_OF_RANGE;
+			Sweep.spd_amp = value*_2PI; return VL_STATUS_OK;
+		case VL_PARAM_ANALYSIS_CURRENT_F_START:
+			if(value < 1.0f || value > 1000.0f) return VL_STATUS_OUT_OF_RANGE;
+			Sweep.cur_f_start = value; return VL_STATUS_OK;
+		case VL_PARAM_ANALYSIS_CURRENT_F_END:
+			if(value < 1.0f || value > 1000.0f) return VL_STATUS_OUT_OF_RANGE;
+			Sweep.cur_f_end = value; return VL_STATUS_OK;
+		case VL_PARAM_ANALYSIS_CURRENT_POINTS:
+			if(!VL_ToInt(value,&int_value) || int_value < 2 || int_value > (int32_t)SWEEP_MAX_POINTS) return VL_STATUS_OUT_OF_RANGE;
+			Sweep.cur_points=(uint16_t)int_value; return VL_STATUS_OK;
+		case VL_PARAM_ANALYSIS_CURRENT_SETTLE:
+			if(!VL_ToInt(value,&int_value) || int_value < 1 || int_value > 200) return VL_STATUS_OUT_OF_RANGE;
+			Sweep.cur_settle=(uint16_t)int_value; return VL_STATUS_OK;
+		case VL_PARAM_ANALYSIS_CURRENT_INTEG:
+			if(!VL_ToInt(value,&int_value) || int_value < 1 || int_value > 500) return VL_STATUS_OUT_OF_RANGE;
+			Sweep.cur_integ=(uint16_t)int_value; return VL_STATUS_OK;
+		case VL_PARAM_ANALYSIS_SPEED_F_START:
+			if(value < 0.1f || value > 1000.0f) return VL_STATUS_OUT_OF_RANGE;
+			Sweep.spd_f_start = value; return VL_STATUS_OK;
+		case VL_PARAM_ANALYSIS_SPEED_F_END:
+			if(value < 0.1f || value > 1000.0f) return VL_STATUS_OUT_OF_RANGE;
+			Sweep.spd_f_end = value; return VL_STATUS_OK;
+		case VL_PARAM_ANALYSIS_SPEED_POINTS:
+			if(!VL_ToInt(value,&int_value) || int_value < 2 || int_value > (int32_t)SWEEP_MAX_POINTS) return VL_STATUS_OUT_OF_RANGE;
+			Sweep.spd_points=(uint16_t)int_value; return VL_STATUS_OK;
+		case VL_PARAM_ANALYSIS_SPEED_SETTLE:
+			if(!VL_ToInt(value,&int_value) || int_value < 1 || int_value > 200) return VL_STATUS_OUT_OF_RANGE;
+			Sweep.spd_settle=(uint16_t)int_value; return VL_STATUS_OK;
+		case VL_PARAM_ANALYSIS_SPEED_INTEG:
+			if(!VL_ToInt(value,&int_value) || int_value < 1 || int_value > 500) return VL_STATUS_OUT_OF_RANGE;
+			Sweep.spd_integ=(uint16_t)int_value; return VL_STATUS_OK;
 		default: return VL_STATUS_UNKNOWN_PARAM;
 	}
 }
@@ -321,6 +369,20 @@ static VL_Status_TypeDef VL_ReadParam(uint16_t param_id, float *value)
 		case VL_PARAM_FW_DID: *value=MTPA_FW.did_out; return VL_STATUS_OK;
 		case VL_PARAM_FW_US_MAG: *value=MTPA_FW.us_mag; return VL_STATUS_OK;
 		case VL_PARAM_FW_IQ_LIM: *value=MTPA_FW.iq_lim; return VL_STATUS_OK;
+		case VL_PARAM_ANALYSIS_IQ_REF_DC: *value=Sweep.iq_dc; return VL_STATUS_OK;
+		case VL_PARAM_ANALYSIS_IQ_REF_SIN: *value=Sweep.iq_amp; return VL_STATUS_OK;
+		case VL_PARAM_ANALYSIS_SPEED_REF_DC: *value=Sweep.spd_dc/_2PI; return VL_STATUS_OK;
+		case VL_PARAM_ANALYSIS_SPEED_REF_SIN: *value=Sweep.spd_amp/_2PI; return VL_STATUS_OK;
+		case VL_PARAM_ANALYSIS_CURRENT_F_START: *value=Sweep.cur_f_start; return VL_STATUS_OK;
+		case VL_PARAM_ANALYSIS_CURRENT_F_END: *value=Sweep.cur_f_end; return VL_STATUS_OK;
+		case VL_PARAM_ANALYSIS_CURRENT_POINTS: *value=(float)Sweep.cur_points; return VL_STATUS_OK;
+		case VL_PARAM_ANALYSIS_CURRENT_SETTLE: *value=(float)Sweep.cur_settle; return VL_STATUS_OK;
+		case VL_PARAM_ANALYSIS_CURRENT_INTEG: *value=(float)Sweep.cur_integ; return VL_STATUS_OK;
+		case VL_PARAM_ANALYSIS_SPEED_F_START: *value=Sweep.spd_f_start; return VL_STATUS_OK;
+		case VL_PARAM_ANALYSIS_SPEED_F_END: *value=Sweep.spd_f_end; return VL_STATUS_OK;
+		case VL_PARAM_ANALYSIS_SPEED_POINTS: *value=(float)Sweep.spd_points; return VL_STATUS_OK;
+		case VL_PARAM_ANALYSIS_SPEED_SETTLE: *value=(float)Sweep.spd_settle; return VL_STATUS_OK;
+		case VL_PARAM_ANALYSIS_SPEED_INTEG: *value=(float)Sweep.spd_integ; return VL_STATUS_OK;
 		default: *value=0.0f; return VL_STATUS_UNKNOWN_PARAM;
 	}
 }
@@ -457,6 +519,11 @@ static void VL_HandleFrame(const uint8_t *frame, uint16_t frame_len)
 	{
 		if(VL_StreamRequest != NULL)
 			VL_StreamRequest(frame[4], frame[6], &frame[8], frame[5]);
+	}
+	else if(type == VL_TYPE_SWEEP)
+	{
+		if(VL_SweepRequest != NULL)
+			VL_SweepRequest(frame[4], frame[6], &frame[8], frame[5]);
 	}
 	else if(type == VL_TYPE_FW_UPDATE)
 		VL_HandleFirmwareFrame(frame);
