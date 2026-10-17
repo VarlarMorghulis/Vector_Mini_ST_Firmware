@@ -49,8 +49,8 @@ void Param_Return_Default(void)
 	MotorControl.fw_margin				= 0.95f;
 	MotorControl.fw_rs_margin			= 2.5f;
 	MotorControl.fw_bw					= 20.0f;
-	MotorControl.speedRef				= 0.0f;
-	MotorControl.posRef				= 0.0f;
+	MotorControl.speed_ref				= 0.0f;
+	MotorControl.pos_ref				= 0.0f;
 	MotorControl.motor_phase_resistance	= 0.0f;
 	MotorControl.motor_d_inductance		= 0.0f;
 	MotorControl.motor_q_inductance		= 0.0f;
@@ -59,21 +59,22 @@ void Param_Return_Default(void)
 	/*Sensorless IF chain defaults follow the Vector Link parameter table
 	  (E:/Vector_Mini/Vector_Link_param_table.xlsx, sheet "param"):
 	  IF Speed 10 / IF Lock Time 0.05 / IF Ramp Time 0.5 / IF Redrag Hyst 0.1.
-	  sl_if_speed and sl_if_lock/ramp/redrag_hyst are stored and transferred in
-	  native units (electrical rad/s and seconds) with no conversion.*/
-	MotorControl.sl_if_speed			= 10.0f;
+	  The IF Speed default above is in the host unit (mechanical Turns/s); the
+	  protocol boundary converts it to the stored electrical rad/s with
+	  2*pi*pole_pairs. sl_if_lock/ramp/redrag_hyst are seconds on both sides.*/
+	MotorControl.sl_if_speed			= 10.0f * _2PI * (float)MotorControl.motor_pole_pairs;
 	MotorControl.sl_if_lock				= 0.05f;
 	MotorControl.sl_if_ramp				= 0.5f;
 	MotorControl.sl_redrag_hyst			= 0.1f;
 	MotorControl.current_output_limit 	= 5.0f;
-	MotorControl.speedAcc      			= 50.0f * _2PI;
-	MotorControl.speedDec      			= 50.0f * _2PI;
+	MotorControl.speed_Acc      			= 50.0f * _2PI;
+	MotorControl.speed_Dec      			= 50.0f * _2PI;
 	MotorControl.speed_Kp 				= 0.05f;
 	MotorControl.speed_Ki 				= 0.5f;
-	MotorControl.posAcc      			= 10.0f * _2PI;
-	MotorControl.posDec      			= 10.0f * _2PI;
+	MotorControl.pos_Acc      			= 10.0f * _2PI;
+	MotorControl.pos_Dec      			= 10.0f * _2PI;
 	MotorControl.speed_output_limit   	= 10.0f * _2PI;
-	MotorControl.pos_Kp 				= 0.0f;
+	MotorControl.pos_Kp 				= 0.1f;
 	MotorControl.pos_Kd 				= 0.0f;
 	
 	MotorLimit.max_calib_duty			= 0.3f;
@@ -163,8 +164,8 @@ void Param_Upload(void)
 	InterfaceParam.is_use_speed_ramp	  = MotorControl.isUseSpeedRamp ? 1.0f : 0.0f;
 	InterfaceParam.current_ref			  = MotorControl.iq_ref;
 	InterfaceParam.is_ref				  = MotorControl.is_ref;
-	InterfaceParam.speed_ref			  = MotorControl.speedRef;
-	InterfaceParam.pos_ref				  = MotorControl.posRef;
+	InterfaceParam.speed_ref			  = MotorControl.speed_ref;
+	InterfaceParam.pos_ref				  = MotorControl.pos_ref;
 	InterfaceParam.id_kp 				  = MotorControl.id_Kp;
 	InterfaceParam.id_ki 				  = MotorControl.id_Ki;
 	InterfaceParam.iq_kp 				  = MotorControl.iq_Kp;
@@ -178,13 +179,14 @@ void Param_Upload(void)
 	InterfaceParam.limit_max_vbus 		  = MotorLimit.max_vbus;
 	InterfaceParam.limit_max_speed 		  = MotorLimit.max_speed;
 	InterfaceParam.limit_max_temp 		  = MotorLimit.max_temp;
-	InterfaceParam.speedAcc 			  = MotorControl.speedAcc;
-	InterfaceParam.speedDec 			  = MotorControl.speedDec;
+	InterfaceParam.speed_Acc 			  = MotorControl.speed_Acc;
+	InterfaceParam.speed_Dec 			  = MotorControl.speed_Dec;
 	InterfaceParam.speed_kp 			  = MotorControl.speed_Kp;
 	InterfaceParam.speed_ki 			  = MotorControl.speed_Ki;
+	InterfaceParam.reserved_speed_pi_rate = 1.0f;
 	
-	InterfaceParam.posAcc				  = MotorControl.posAcc;
-	InterfaceParam.posDec				  = MotorControl.posDec;
+	InterfaceParam.pos_Acc				  = MotorControl.pos_Acc;
+	InterfaceParam.pos_Dec				  = MotorControl.pos_Dec;
 	InterfaceParam.speed_output_limit 	  = MotorControl.speed_output_limit;
 	InterfaceParam.pos_kp 				  = MotorControl.pos_Kp;
 	InterfaceParam.pos_kd 				  = MotorControl.pos_Kd ;
@@ -255,8 +257,8 @@ void Param_Download(void)
 		MotorControl.isUseSpeedRamp			= InterfaceParam.is_use_speed_ramp != 0.0f;
 		MotorControl.iq_ref					= InterfaceParam.current_ref;
 		MotorControl.is_ref					= InterfaceParam.is_ref;
-		MotorControl.speedRef				= InterfaceParam.speed_ref;
-		MotorControl.posRef				= InterfaceParam.pos_ref;
+		MotorControl.speed_ref				= InterfaceParam.speed_ref;
+		MotorControl.pos_ref				= InterfaceParam.pos_ref;
 		MotorControl.id_Kp 					= InterfaceParam.id_kp;
 		MotorControl.id_Ki 					= InterfaceParam.id_ki;
 		MotorControl.iq_Kp 					= InterfaceParam.iq_kp;
@@ -270,13 +272,13 @@ void Param_Download(void)
 		MotorLimit.max_vbus 				= InterfaceParam.limit_max_vbus;
 		MotorLimit.max_speed 				= InterfaceParam.limit_max_speed;
 		MotorLimit.max_temp 				= InterfaceParam.limit_max_temp;
-		MotorControl.speedAcc      			= InterfaceParam.speedAcc;
-		MotorControl.speedDec      			= InterfaceParam.speedDec;
+		MotorControl.speed_Acc      			= InterfaceParam.speed_Acc;
+		MotorControl.speed_Dec      			= InterfaceParam.speed_Dec;
 		MotorControl.speed_Kp 				= InterfaceParam.speed_kp;
 		MotorControl.speed_Ki 				= InterfaceParam.speed_ki;
 		
-		MotorControl.posAcc					= InterfaceParam.posAcc;
-		MotorControl.posDec					= InterfaceParam.posDec;
+		MotorControl.pos_Acc					= InterfaceParam.pos_Acc;
+		MotorControl.pos_Dec					= InterfaceParam.pos_Dec;
 		MotorControl.speed_output_limit   	= InterfaceParam.speed_output_limit;
 		MotorControl.pos_Kp 				= InterfaceParam.pos_kp;
 		MotorControl.pos_Kd 				= InterfaceParam.pos_kd;

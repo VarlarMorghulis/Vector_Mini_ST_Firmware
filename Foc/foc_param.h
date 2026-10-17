@@ -44,14 +44,15 @@ typedef struct
 	float fw_rs_margin;
 	float fw_bw;
 	
-	float speedAcc;
-	float speedDec;
+	float speed_Acc;
+	float speed_Dec;
 	float speed_kp;
 	float speed_ki;
+	float reserved_speed_pi_rate;
 	float current_output_limit;
 	
-	float posAcc;
-	float posDec;
+	float pos_Acc;
+	float pos_Dec;
 	float pos_kp;
 	float pos_kd;
 	float speed_output_limit;
@@ -77,7 +78,8 @@ typedef struct
 	uint32_t crc32;
 }InterfaceParam_TypeDef;
 
-#define PARAM_FLASH_VERSION 5U
+/*Keep the v6 Flash layout; the former PI weight is now reserved.*/
+#define PARAM_FLASH_VERSION 6U
 
 /**
   * @brief  Handle t.

@@ -447,19 +447,19 @@ static UARTRXError_TypeDef UART_ReadValue(UART_PARAM_ID id, float *value)
 	{
 		case UART_MODE: *value = (float)MotorControl.ModeNow; return UART_NO_ERROR;
 		case UART_CURRENT_SET: *value = MotorControl.iq_ref; return UART_NO_ERROR;
-		case UART_SPEED_SET: *value = MotorControl.speedRef * ONE_BY_2PI; return UART_NO_ERROR;
-		case UART_POS_SET: *value = MotorControl.posRef * ONE_BY_2PI; return UART_NO_ERROR;
+		case UART_SPEED_SET: *value = MotorControl.speed_ref * ONE_BY_2PI; return UART_NO_ERROR;
+		case UART_POS_SET: *value = MotorControl.pos_ref * ONE_BY_2PI; return UART_NO_ERROR;
 		case UART_NODE_ID: *value = (float)CANMsg.node_id; return UART_NO_ERROR;
 		case UART_POLEPARIS: *value = (float)MotorControl.motor_pole_pairs; return UART_NO_ERROR;
 		case UART_CURRENT_CAL: *value = MotorControl.calib_current; return UART_NO_ERROR;
 		case UART_CURRENT_LIMIT: *value = MotorControl.current_output_limit; return UART_NO_ERROR;
 		case UART_SPEED_LIMIT: *value = MotorControl.speed_output_limit * ONE_BY_2PI; return UART_NO_ERROR;
-		case UART_SPEED_ACC: *value = MotorControl.speedAcc * ONE_BY_2PI; return UART_NO_ERROR;
-		case UART_SPEED_DEC: *value = MotorControl.speedDec * ONE_BY_2PI; return UART_NO_ERROR;
+		case UART_SPEED_ACC: *value = MotorControl.speed_Acc * ONE_BY_2PI; return UART_NO_ERROR;
+		case UART_SPEED_DEC: *value = MotorControl.speed_Dec * ONE_BY_2PI; return UART_NO_ERROR;
 		case UART_SPEED_KP: *value = MotorControl.speed_Kp; return UART_NO_ERROR;
 		case UART_SPEED_KI: *value = MotorControl.speed_Ki; return UART_NO_ERROR;
-		case UART_POS_ACC: *value = MotorControl.posAcc * ONE_BY_2PI; return UART_NO_ERROR;
-		case UART_POS_DEC: *value = MotorControl.posDec * ONE_BY_2PI; return UART_NO_ERROR;
+		case UART_POS_ACC: *value = MotorControl.pos_Acc * ONE_BY_2PI; return UART_NO_ERROR;
+		case UART_POS_DEC: *value = MotorControl.pos_Dec * ONE_BY_2PI; return UART_NO_ERROR;
 		case UART_POS_MAXSPEED: *value = MotorControl.speed_output_limit * ONE_BY_2PI; return UART_NO_ERROR;
 		case UART_POS_KP: *value = MotorControl.pos_Kp; return UART_NO_ERROR;
 		case UART_POS_KD: *value = MotorControl.pos_Kd; return UART_NO_ERROR;
@@ -518,12 +518,12 @@ static UARTRXError_TypeDef UART_WriteValue(UART_PARAM_ID id, float value, bool i
 			ModeSwitch_Handle(Speed_Mode);
 			if(fast_abs(value) > MotorLimit.max_speed * ONE_BY_2PI)
 				return UART_DATA_OUT_OF_RANGE;
-			MotorControl.speedRef = value * _2PI;
+			MotorControl.speed_ref = value * _2PI;
 			return UART_NO_ERROR;
 
 		case UART_POS_SET:
 			ModeSwitch_Handle(Position_Mode);
-			MotorControl.posRef = value * _2PI;
+			MotorControl.pos_ref = value * _2PI;
 			return UART_NO_ERROR;
 
 		case UART_NODE_ID:
@@ -568,13 +568,13 @@ static UARTRXError_TypeDef UART_WriteValue(UART_PARAM_ID id, float value, bool i
 		case UART_SPEED_ACC:
 			if(value < 0.0f || value > 1000.0f)
 				return UART_DATA_OUT_OF_RANGE;
-			MotorControl.speedAcc = value * _2PI;
+			MotorControl.speed_Acc = value * _2PI;
 			return UART_NO_ERROR;
 
 		case UART_SPEED_DEC:
 			if(value < 0.0f || value > 1000.0f)
 				return UART_DATA_OUT_OF_RANGE;
-			MotorControl.speedDec = value * _2PI;
+			MotorControl.speed_Dec = value * _2PI;
 			return UART_NO_ERROR;
 
 		case UART_SPEED_KP:
@@ -592,13 +592,13 @@ static UARTRXError_TypeDef UART_WriteValue(UART_PARAM_ID id, float value, bool i
 		case UART_POS_ACC:
 			if(value < 0.0f || value > 200.0f)
 				return UART_DATA_OUT_OF_RANGE;
-			MotorControl.posAcc = value * _2PI;
+			MotorControl.pos_Acc = value * _2PI;
 			return UART_NO_ERROR;
 
 		case UART_POS_DEC:
 			if(value < 0.0f || value > 200.0f)
 				return UART_DATA_OUT_OF_RANGE;
-			MotorControl.posDec = value * _2PI;
+			MotorControl.pos_Dec = value * _2PI;
 			return UART_NO_ERROR;
 
 		case UART_POS_MAXSPEED:

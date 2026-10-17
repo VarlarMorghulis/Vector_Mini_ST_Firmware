@@ -63,9 +63,11 @@ void Clear_RunningData(void)
 	MotorControl.id_ref		 = 0.0f;
 	MotorControl.iq_ref		 = 0.0f;
 	MotorControl.is_ref		 = 0.0f;
-	MotorControl.speedRef    = 0.0f;
-	MotorControl.speedShadow = 0.0f;
-	MotorControl.posShadow   = 0.0f;
+	MotorControl.speed_ref    = 0.0f;
+	MotorControl.speed_Shadow = 0.0f;
+	MotorControl.pos_Shadow   = 0.0f;
+	MotorControl.posTrajUpdated = true;
+	MotorControl.isReachTargetPos = false;
 
 	FOC.Id     = 0.0f;
 	FOC.Iq     = 0.0f;
@@ -105,7 +107,7 @@ void ModeSwitch_Handle(ModeNow_TypeDef mode_set)
 			if(MotorControl.ModeNow == Current_Mode)
 				MotorControl.iq_ref = 0.0f;
 			else if(MotorControl.ModeNow == Speed_Mode)
-				MotorControl.speedRef = 0.0f;
+				MotorControl.speed_ref = 0.0f;
 
 			Set_ModeNow(mode_set);
 		}

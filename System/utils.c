@@ -239,6 +239,25 @@ float fast_cos(float theta)
 }
 
 /**
+	* @brief  Fast sine and cosine calculation using one angle normalization
+	* @param  theta: input angle
+	* @param  sin_value: sine output
+	* @param  cos_value: cosine output
+ **/
+void fast_sincos(float theta, float *sin_value, float *cos_value)
+{
+	float cos_theta;
+
+	theta = normalizeAngle(theta);
+	cos_theta = _PI_2 - theta;
+	if(cos_theta < 0.0f)
+		cos_theta += _2PI;
+
+	*sin_value = sin_tab[(int)(LUT_MULT * theta)];
+	*cos_value = sin_tab[(int)(LUT_MULT * cos_theta)];
+}
+
+/**
 	* @brief  Fast atan2 approximation
 	* @param  y: y input value
 	* @param  x: x input value

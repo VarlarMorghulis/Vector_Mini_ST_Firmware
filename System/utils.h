@@ -46,6 +46,7 @@ float fast_max(float x,float y);
 float fast_min(float x,float y);
 float fast_sin(float theta);
 float fast_cos(float theta);
+void fast_sincos(float theta, float *sin_value, float *cos_value);
 float fast_atan2(float y, float x);
 /**
   * @brief  Handle t.

@@ -46,8 +46,9 @@ void Inverse_Clarke_Transform(float alpha, float beta, float *a, float *b, float
  **/
 void Park_Transform(float alpha, float beta, float theta, float *d, float *q)
 {
-	float sin = fast_sin(theta);
-	float cos = fast_cos(theta);
+	float sin;
+	float cos;
+	fast_sincos(theta, &sin, &cos);
 	
  	*d =  alpha * cos + beta * sin;
 	*q = -alpha * sin + beta * cos;
@@ -64,8 +65,9 @@ void Park_Transform(float alpha, float beta, float theta, float *d, float *q)
  **/
 void Inverse_Park_Transform(float d, float q, float theta, float *alpha, float *beta)
 {
-	float sin = fast_sin(theta);
-	float cos = fast_cos(theta);
+	float sin;
+	float cos;
+	fast_sincos(theta, &sin, &cos);
 	
 	*alpha = d * cos - q * sin;
 	*beta  = d * sin + q * cos;
@@ -295,10 +297,13 @@ void FOC_Current(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, float pha
 	/*voltage normalize*/
 	float V_to_mod = 1.5f / FOC->Vbus_filt;
 	
-	MotorControl->id_Kp = MotorControl->motor_d_inductance * MotorControl->current_bandwidth;
-	MotorControl->iq_Kp = MotorControl->motor_q_inductance * MotorControl->current_bandwidth;
-	MotorControl->id_Ki = MotorControl->motor_phase_resistance * MotorControl->current_bandwidth;
-	MotorControl->iq_Ki = MotorControl->motor_phase_resistance * MotorControl->current_bandwidth;
+	/*Runtime bandwidth is in Hz; motor identification retains the baseline gains.*/
+	float bandwidth = MotorControl->current_bandwidth * _2PI;
+
+	MotorControl->id_Kp = MotorControl->motor_d_inductance * bandwidth;
+	MotorControl->iq_Kp = MotorControl->motor_q_inductance * bandwidth;
+	MotorControl->id_Ki = MotorControl->motor_phase_resistance * bandwidth;
+	MotorControl->iq_Ki = MotorControl->motor_phase_resistance * bandwidth;
 
 	/*low pass filter for Id Iq*/
     UTILS_LP_FAST(FOC->Id_filt, FOC->Id, 0.1f);
@@ -315,7 +320,7 @@ void FOC_Current(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, float pha
 	if(MotorControl->isUseCurrentDecoupling == true && MotorControl->ModeNow != Calib_Motor_R_L_Flux)
 	{
 		dec_vd = -phase_vel * MotorControl->motor_q_inductance * FOC->Iq_filt;
-		dec_vq =  phase_vel * MotorControl->motor_d_inductance * FOC->Id_filt;
+		dec_vq =  phase_vel * (MotorControl->motor_d_inductance * FOC->Id_filt + MotorControl->motor_flux);
 	}
 
 	/*record the pre-saturation command voltage for the MTPA/FW voltage loop*/
@@ -333,8 +338,6 @@ void FOC_Current(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, float pha
 	{
 		FOC->mod_d  *= mod_scalefactor;
 		FOC->mod_q  *= mod_scalefactor;
-		FOC->Vd_int *= 0.99f;
-		FOC->Vq_int *= 0.99f;
 	}
 	else
 	{

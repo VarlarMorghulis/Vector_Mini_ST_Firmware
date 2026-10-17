@@ -17,6 +17,8 @@
 #define CURRENT_AMP_GAIN		10.0f
 /*current sensing factor (adc value/A)*/
 #define SENSING_CURR_FACTOR		(float)(3.3f / 4095.0f / CURRENT_AMP_GAIN / SENSING_RES)
+/*minimum low-side conduction window for the TIM1 current sample*/
+#define CURRENT_RECONSTRUCTION_GUARD	500U
 
 /*bus voltagge R1 R2 (kohm)*/
 #define VBUS_R1					15.0f

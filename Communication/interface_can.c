@@ -232,18 +232,18 @@ void CAN_ReceiveMessage_Update(CAN_PARAM_ID param_id, float data)
 		case CAN_SET_SPEED:
 			ModeSwitch_Handle(Speed_Mode);
 			if(fast_abs(data) <= MotorLimit.max_speed * ONE_BY_2PI)
-				MotorControl.speedRef = data * _2PI;
+				MotorControl.speed_ref = data * _2PI;
 		break;
 		case CAN_GET_SPEED_SET:
-			CAN_SendMessage_Update(CAN_GET_SPEED_SET, MotorControl.speedRef * ONE_BY_2PI);
+			CAN_SendMessage_Update(CAN_GET_SPEED_SET, MotorControl.speed_ref * ONE_BY_2PI);
 		break;
 		
 		case CAN_SET_POS:
 			ModeSwitch_Handle(Position_Mode);
-			MotorControl.posRef  = data * _2PI;
+			MotorControl.pos_ref  = data * _2PI;
 		break;
 		case CAN_GET_POS_SET:
-			CAN_SendMessage_Update(CAN_GET_POS_SET, MotorControl.posRef * ONE_BY_2PI);
+			CAN_SendMessage_Update(CAN_GET_POS_SET, MotorControl.pos_ref * ONE_BY_2PI);
 		break;
 		
 		
@@ -302,18 +302,18 @@ void CAN_ReceiveMessage_Update(CAN_PARAM_ID param_id, float data)
 			
 		case CAN_SET_SPEED_ACC:
 			if(data >= 0.0f && data <= 1000.0f)
-				MotorControl.speedAcc = data * _2PI;
+				MotorControl.speed_Acc = data * _2PI;
 		break;
 		case CAN_GET_SPEED_ACC:
-			CAN_SendMessage_Update(CAN_GET_SPEED_ACC, MotorControl.speedAcc * ONE_BY_2PI);
+			CAN_SendMessage_Update(CAN_GET_SPEED_ACC, MotorControl.speed_Acc * ONE_BY_2PI);
 		break;
 		
 		case CAN_SET_SPEED_DEC:
 			if(data >= 0.0f && data <= 1000.0f)
-				MotorControl.speedDec = data * _2PI;
+				MotorControl.speed_Dec = data * _2PI;
 		break;
 		case CAN_GET_SPEED_DEC:
-			CAN_SendMessage_Update(CAN_GET_SPEED_DEC, MotorControl.speedDec * ONE_BY_2PI);
+			CAN_SendMessage_Update(CAN_GET_SPEED_DEC, MotorControl.speed_Dec * ONE_BY_2PI);
 		break;
 		
 		case CAN_SET_SPEED_KP:
@@ -334,18 +334,18 @@ void CAN_ReceiveMessage_Update(CAN_PARAM_ID param_id, float data)
 		
 		case CAN_SET_POS_ACC:
 			if(data >= 0.0f && data <= 200.0f)
-				MotorControl.posAcc = data * _2PI;
+				MotorControl.pos_Acc = data * _2PI;
 		break;
 		case CAN_GET_POS_ACC:
-			CAN_SendMessage_Update(CAN_GET_POS_ACC, MotorControl.posAcc * ONE_BY_2PI);
+			CAN_SendMessage_Update(CAN_GET_POS_ACC, MotorControl.pos_Acc * ONE_BY_2PI);
 		break;
 		
 		case CAN_SET_POS_DEC:
 			if(data >= 0.0f && data <= 200.0f)
-				MotorControl.posDec = data * _2PI;		
+				MotorControl.pos_Dec = data * _2PI;		
 		break;
 		case CAN_GET_POS_DEC:
-			CAN_SendMessage_Update(CAN_GET_POS_DEC, MotorControl.posDec * ONE_BY_2PI);	
+			CAN_SendMessage_Update(CAN_GET_POS_DEC, MotorControl.pos_Dec * ONE_BY_2PI);	
 		break;
 		
 		case CAN_SET_POS_MAXSPEED:

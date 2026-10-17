@@ -4,6 +4,124 @@
 #include "foc_sweep.h"
 
 extern MotorLimit_TypeDef MotorLimit;
+extern ModeNow_TypeDef ModeLast;
+
+#define POSITION_SETTLE_SPEED       (0.05f * _2PI) /* 0.05 mechanical Turns/s */
+#define POSITION_EXIT_WINDOW_FACTOR 4.0f
+#define POSITION_MIN_CORRECTION_SPEED (0.02f * _2PI) /* 0.02 mechanical Turns/s */
+#define POSITION_TARGET_SETTLE_CYCLES 400U /* 20 ms at the 20 kHz FOC loop */
+
+typedef struct
+{
+	int speedloop_count;
+	int positionloop_count;
+	float target;
+	float pending_target;
+	uint16_t target_settle_count;
+}PositionLoopState;
+
+static void Position_Reset(PositionLoopState *state,
+	MotorControl_TypeDef *MotorControl, PID_TypeDef *PID)
+{
+	state->speedloop_count = 0;
+	state->positionloop_count = 0;
+	state->target = MotorControl->pos_ref;
+	state->pending_target = MotorControl->pos_ref;
+	state->target_settle_count = POSITION_TARGET_SETTLE_CYCLES;
+	MotorControl->posTrajUpdated = true;
+	MotorControl->isReachTargetPos = false;
+	Clear_PID_Param(PID);
+}
+
+/*Latch a host target after 20 ms without changes, keeping the current profile.*/
+static void Position_LatchTarget(PositionLoopState *state,
+	MotorControl_TypeDef *MotorControl)
+{
+	if(fast_abs(state->pending_target - MotorControl->pos_ref) > 1.0e-6f)
+	{
+		state->pending_target = MotorControl->pos_ref;
+		state->target_settle_count = 0U;
+		/*The communication layer may set this flag before the target is stable.*/
+		MotorControl->posTrajUpdated = false;
+		MotorControl->isReachTargetPos = false;
+	}
+	else if(state->target_settle_count < POSITION_TARGET_SETTLE_CYCLES)
+	{
+		state->target_settle_count++;
+	}
+
+	if(state->target_settle_count >= POSITION_TARGET_SETTLE_CYCLES &&
+	   fast_abs(state->target - state->pending_target) > 1.0e-6f)
+	{
+		state->target = state->pending_target;
+		MotorControl->posTrajUpdated = true;
+		MotorControl->isReachTargetPos = false;
+	}
+}
+
+static void Position_UpdateReference(PositionLoopState *state,
+	FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, PID_TypeDef *PID)
+{
+	float target_error = state->target - FOC->theta_m;
+	float exit_window = MotorControl->pos_error_window * POSITION_EXIT_WINDOW_FACTOR;
+
+	/*Only regenerate after an already reached target is disturbed.*/
+	if(MotorControl->isReachTargetPos && fast_abs(target_error) > exit_window)
+	{
+		MotorControl->isReachTargetPos = false;
+		MotorControl->posTrajUpdated = true;
+	}
+
+	/*Zero motion limits select direct holding and avoid planner division by zero.*/
+	if(MotorControl->pos_Acc <= 0.0f ||
+	   MotorControl->pos_Dec <= 0.0f ||
+	   MotorControl->speed_output_limit <= 0.0f)
+	{
+		MotorControl->posTrajUpdated = false;
+		MotorControl->pos_Shadow = state->target;
+		MotorControl->speed_Shadow = 0.0f;
+	}
+	else
+	{
+		if(MotorControl->posTrajUpdated)
+		{
+			MotorControl->posTrajUpdated = false;
+			TRAJ_plan(state->target, FOC->theta_m, FOC->vel_m,
+					  MotorControl->speed_output_limit,
+					  MotorControl->pos_Acc, MotorControl->pos_Dec);
+		}
+
+		TRAJ_eval();
+		MotorControl->pos_Shadow = TRAJ_Get_Y();
+		MotorControl->speed_Shadow = TRAJ_Get_Yd();
+	}
+
+	float pos_err = MotorControl->pos_Shadow - FOC->theta_m;
+	float pos_p_output = MotorControl->pos_Kp * pos_err;
+	/*D acts on tracking error velocity, preserving the trajectory feed-forward.*/
+	float pos_d_output = MotorControl->pos_Kd *
+		(MotorControl->speed_Shadow - FOC->vel_m);
+	PID->ref_value = MotorControl->speed_Shadow + pos_p_output + pos_d_output;
+	PID->ref_value = constrain(PID->ref_value,
+		-MotorControl->speed_output_limit, MotorControl->speed_output_limit);
+
+	/*Keep enough return speed to overcome static friction outside the window.*/
+	if(fast_abs(MotorControl->speed_Shadow) < POSITION_SETTLE_SPEED &&
+	   fast_abs(pos_err) > MotorControl->pos_error_window &&
+	   fast_abs(PID->ref_value) < POSITION_MIN_CORRECTION_SPEED)
+	{
+		PID->ref_value = copy_sign(POSITION_MIN_CORRECTION_SPEED, pos_err);
+	}
+
+	/*Crossing the position window alone does not mean arrival.*/
+	if(!MotorControl->posTrajUpdated &&
+	   fast_abs(MotorControl->speed_Shadow) <= POSITION_SETTLE_SPEED &&
+	   fast_abs(target_error) <= MotorControl->pos_error_window &&
+	   fast_abs(FOC->vel_m) <= POSITION_SETTLE_SPEED)
+	{
+		MotorControl->isReachTargetPos = true;
+	}
+}
 
 /**
 	* @brief  Current mode control task
@@ -41,7 +159,7 @@ void Task_Speed_Mode(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, PID_T
 	
 	if(++speedloop_count >= 2)
 	{
-		if(MotorControl->speedAcc == 0.0f || MotorControl->speedDec == 0.0f)
+		if(MotorControl->speed_Acc == 0.0f || MotorControl->speed_Dec == 0.0f)
 			MotorControl->isUseSpeedRamp = false;
 		else
 			MotorControl->isUseSpeedRamp = true;
@@ -49,31 +167,31 @@ void Task_Speed_Mode(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, PID_T
 		/*enable speed ramp*/
 		if(MotorControl->isUseSpeedRamp == true)
 		{
-			if(MotorControl->speedRef > MotorControl->speedShadow)
+			if(MotorControl->speed_ref > MotorControl->speed_Shadow)
 			{
-				MotorControl->speedShadow += MotorControl->speedAcc * Speed_Ts;
-				if(MotorControl->speedShadow > MotorControl->speedRef)
-					MotorControl->speedShadow = MotorControl->speedRef;
+				MotorControl->speed_Shadow += MotorControl->speed_Acc * Speed_Ts;
+				if(MotorControl->speed_Shadow > MotorControl->speed_ref)
+					MotorControl->speed_Shadow = MotorControl->speed_ref;
 			}
-			else if(MotorControl->speedRef < MotorControl->speedShadow)
+			else if(MotorControl->speed_ref < MotorControl->speed_Shadow)
 			{
-					MotorControl->speedShadow -= MotorControl->speedDec * Speed_Ts;
-					if(MotorControl->speedShadow < MotorControl->speedRef)
-						MotorControl->speedShadow = MotorControl->speedRef;			
+					MotorControl->speed_Shadow -= MotorControl->speed_Dec * Speed_Ts;
+					if(MotorControl->speed_Shadow < MotorControl->speed_ref)
+						MotorControl->speed_Shadow = MotorControl->speed_ref;
 			}
 		}
 		else
 		{
-			MotorControl->speedShadow = MotorControl->speedRef;
+			MotorControl->speed_Shadow = MotorControl->speed_ref;
 		}
 		PID->Kp = MotorControl->speed_Kp;
 		PID->Ki = MotorControl->speed_Ki;
 		PID->fbk_value = FOC->vel_m;
-		/*Inject after the ramp block: overwriting speedShadow here keeps the
+		/*Inject after the ramp block: overwriting speed_Shadow here keeps the
 		  ramp from low-passing the excitation and skewing the phase.*/
 		if(Sweep.active)
 			Sweep_SpeedStep(FOC, MotorControl);
-		PID->ref_value  = MotorControl->speedShadow;
+		PID->ref_value  = MotorControl->speed_Shadow;
 		
 		MotorControl->is_ref = Speed_PI_Ctrl(PID) * MotorControl->current_output_limit;
 
@@ -100,89 +218,28 @@ void Task_Speed_Mode(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, PID_T
  **/
 void Task_Position_Mode(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, PID_TypeDef *PID, Encoder_TypeDef *Encoder)
 {
-	static int speedloop_count;
-	static int positionloop_count;
-	
-	static float pos_ref_last;
-	static float pos_err_last;
-	
-	/*position ref alternated*/
-	if(pos_ref_last != MotorControl->posRef)
+	static PositionLoopState state;
+	(void)Encoder;
+
+	if(ModeLast != Position_Mode)
+		Position_Reset(&state, MotorControl, PID);
+
+	Position_LatchTarget(&state, MotorControl);
+
+	if(++state.positionloop_count >= 4)
 	{
-		MotorControl->posTrajUpdated = true;
-		MotorControl->isReachTargetPos = false;
+		Position_UpdateReference(&state, FOC, MotorControl, PID);
+		state.positionloop_count = 0;
 	}
-	
-	pos_ref_last = MotorControl->posRef;
-	
-	if(++positionloop_count >= 4)
-	{
-		if(MotorControl->posTrajUpdated == true)
-		{
-			/*clear position ref update flag*/
-			MotorControl->posTrajUpdated = false;
-			
-			MotorControl->posShadow = FOC->theta_m;
-			
-			/*trapezoid profile plan*/
-			TRAJ_plan(MotorControl->posRef,
-					  MotorControl->posShadow,
-					  MotorControl->speedShadow,
-					  MotorControl->speed_output_limit,
-					  MotorControl->posAcc, 
-					  MotorControl->posDec);
-		}
-		
-		/*position error between allowed value*/
-		if(fast_abs(FOC->theta_m - MotorControl->posRef) <= MotorControl->pos_error_window)
-			MotorControl->isReachTargetPos = true;
-			
-		TRAJ_eval();
-		MotorControl->posShadow = TRAJ_Get_Y();
-		MotorControl->speedShadow = TRAJ_Get_Yd();
-		
-		PID->ref_value = MotorControl->speedShadow;
-		
-		float pos_err = MotorControl->posShadow - FOC->theta_m;
-		float d_err = (pos_err - pos_err_last) / Position_Ts;
-		
-		float pos_p_output = MotorControl->pos_Kp * pos_err;
-		float pos_d_output = MotorControl->pos_Kd * d_err;
-			
-		/*anti-disturbtion, enhance robustness during trajectory plan*/
-		if(MotorControl->isReachTargetPos == false)
-		{
-			PID->ref_value  += pos_p_output;
-			PID->ref_value  = constrain(PID->ref_value, -MotorControl->speed_output_limit, MotorControl->speed_output_limit);
-		}
-		/* normal position loop without trajectory plan*/
-		else
-		{
-			PID->ref_value = pos_p_output + pos_d_output; 
-			PID->ref_value  = constrain(PID->ref_value, -MotorControl->speed_output_limit, MotorControl->speed_output_limit);
-		}
-		
-		pos_err_last = pos_err;
-		
-		positionloop_count = 0;
-	}
-	
-	if(++speedloop_count >= 2)
+
+	if(++state.speedloop_count >= 2)
 	{
 		PID->Kp = MotorControl->speed_Kp;
 		PID->Ki = MotorControl->speed_Ki;
-		
 		PID->fbk_value = FOC->vel_m;
-		PID->error = PID->ref_value - PID->fbk_value;
-		PID->error_sum += PID->error * PID->Ki * Speed_Ts;
-		PID->error_sum = constrain(PID->error_sum, -1.0f, 1.0f);
-		
-		PID->output = PID->Kp * PID->error + PID->error_sum;
-		PID->output = constrain(PID->output,-1.0f,1.0f);
-	
+		(void)Speed_PI_Ctrl(PID);
 		MotorControl->is_ref = PID->output * MotorControl->current_output_limit;
-
-		speedloop_count = 0;
+		state.speedloop_count = 0;
 	}
 
 	if(MotorControl->isUseMTPA_FW)

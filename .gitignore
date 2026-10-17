@@ -18,6 +18,9 @@
 *.bin
 *.Bak
 
+# Keil build logs
+/MDK-ARM/*.log
+
 #Keil Project screen layout file
 *.uvguix.*
 *.uvgui.* 

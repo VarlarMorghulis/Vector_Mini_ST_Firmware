@@ -75,6 +75,7 @@ void Vbus_Update(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl)
 void Current_Cal(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl)
 {
 	static int overcurrent_count;
+	float ia, ib, ic;
 	
 	/*when actual current is near zero, adc offset is ought to be around 2048.
 	  The window is written as a positive test so that a NaN offset coming from
@@ -88,9 +89,38 @@ void Current_Cal(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl)
 	
 	else
 	{	
-		FOC->Ia = -((float)(int16_t)CURRENT_ADC->IA_ADC_CHANNEL - MotorControl->A_Offset) * SENSING_CURR_FACTOR;
-		FOC->Ib = -((float)(int16_t)CURRENT_ADC->IB_ADC_CHANNEL - MotorControl->B_Offset) * SENSING_CURR_FACTOR;
-		FOC->Ic = -((float)(int16_t)CURRENT_ADC->IC_ADC_CHANNEL - MotorControl->C_Offset) * SENSING_CURR_FACTOR;
+		ia = -((float)(int16_t)CURRENT_ADC->IA_ADC_CHANNEL - MotorControl->A_Offset) * SENSING_CURR_FACTOR;
+		ib = -((float)(int16_t)CURRENT_ADC->IB_ADC_CHANNEL - MotorControl->B_Offset) * SENSING_CURR_FACTOR;
+		ic = -((float)(int16_t)CURRENT_ADC->IC_ADC_CHANNEL - MotorControl->C_Offset) * SENSING_CURR_FACTOR;
+
+		/*At high duty the phase with the largest compare value has the shortest
+		  low-side conduction interval at the ADC trigger. Reconstruct that phase
+		  from the other two measured phase currents, as in VESC LONGEST_ZERO.*/
+		uint32_t ccr_a = TIM1->CCR1;
+		uint32_t ccr_b = TIM1->CCR2;
+		uint32_t ccr_c = TIM1->CCR3;
+		uint32_t max_ccr = (ccr_a > ccr_b) ? ((ccr_a > ccr_c) ? ccr_a : ccr_c) :
+									((ccr_b > ccr_c) ? ccr_b : ccr_c);
+
+		if(max_ccr >= (TIM1->ARR - CURRENT_RECONSTRUCTION_GUARD))
+		{
+			if(ccr_a >= ccr_b && ccr_a >= ccr_c)
+			{
+				ia = -(ib + ic);
+			}
+			else if(ccr_b >= ccr_a && ccr_b >= ccr_c)
+			{
+				ib = -(ia + ic);
+			}
+			else
+			{
+				ic = -(ia + ib);
+			}
+		}
+
+		FOC->Ia = ia;
+		FOC->Ib = ib;
+		FOC->Ic = ic;
 	}
 	
 	float i_limit = MotorLimit.max_phase_current;
@@ -115,8 +145,6 @@ void Current_Cal(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl)
  **/
 void Temperature_Update(FOC_TypeDef *FOC)
 {
-	static float count;
-	
 	/*from NTC datasheet*/
 	const float B = 3435.0f;
 	float R2 = 10.0f;
@@ -125,16 +153,14 @@ void Temperature_Update(FOC_TypeDef *FOC)
 	uint32_t adc_val;
 	float R1;
 
-	if(++count >= 20)
-	{
-		adc_val = TEMP_ADC->TEMP_ADC_CHANNEL;
-		
-		R1 = (4095.0f / (float)adc_val - 1.0f) * TEMP_R2;
-		
-		FOC->temp = (1.0f / ((1.0f / B) * logf(R1 / R2) + (1.0f / (T2 + 273.15f))) - 273.15f);
-		
-		count = 0;
-	}
+	/*The ADC is still sampled by the TIM1-triggered injected conversion at the
+	  FOC rate. This function only consumes the latest completed sample; the
+	  caller runs it from the low-rate temperature task, outside the FOC ISR.*/
+	adc_val = TEMP_ADC->TEMP_ADC_CHANNEL;
+
+	R1 = (4095.0f / (float)adc_val - 1.0f) * TEMP_R2;
+
+	FOC->temp = (1.0f / ((1.0f / B) * logf(R1 / R2) + (1.0f / (T2 + 273.15f))) - 273.15f);
 	
 	if(FOC->temp > MotorLimit.max_temp)
 	{

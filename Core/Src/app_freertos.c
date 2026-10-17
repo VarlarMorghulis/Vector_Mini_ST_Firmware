@@ -47,6 +47,7 @@
 /* USER CODE BEGIN Variables */
 StreamBufferHandle_t UART_RxStreamBufferHandle;
 StreamBufferHandle_t USB_RxStreamBufferHandle;
+extern FOC_TypeDef FOC;
 
 /* USER CODE END Variables */
 osThreadId defaultTaskHandle;
@@ -55,6 +56,7 @@ osThreadId RGBHandle;
 osThreadId FlashHandle;
 osThreadId InitHandle;
 osThreadId Encoder_CalibHandle;
+osThreadId TemperatureHandle;
 osThreadId Encoder_ServiceHandle;
 osThreadId CAN_ServiceHandle;
 osThreadId CAN_MessageHandle;
@@ -80,6 +82,7 @@ void Task_RGB(void const * argument);
 void Task_Flash(void const * argument);
 void Task_Init(void const * argument);
 void Task_Encoder_Calib(void const * argument);
+void Task_Temperature(void const * argument);
 void Task_Encoder_Service(void const * argument);
 void Task_CAN_Service(void const * argument);
 void Task_CAN_Message(void const * argument);
@@ -170,6 +173,10 @@ void MX_FREERTOS_Init(void) {
   /* definition and creation of Encoder_Calib */
   osThreadDef(Encoder_Calib, Task_Encoder_Calib, osPriorityNormal, 0, 128);
   Encoder_CalibHandle = osThreadCreate(osThread(Encoder_Calib), NULL);
+
+  /* definition and creation of Temperature */
+  osThreadDef(Temperature, Task_Temperature, osPriorityNormal, 0, 128);
+  TemperatureHandle = osThreadCreate(osThread(Temperature), NULL);
 
   /* definition and creation of Encoder_Service */
   osThreadDef(Encoder_Service, Task_Encoder_Service, osPriorityLow, 0, 64);
@@ -317,6 +324,23 @@ void Task_Encoder_Calib(void const * argument)
     osDelay(1);
   }
   /* USER CODE END Task_Encoder_Calib */
+}
+
+/* USER CODE BEGIN Header_Task_Temperature */
+/**
+* @brief Function implementing the Temperature thread.
+* @param argument: Not used
+* @retval None
+*/
+/* USER CODE END Header_Task_Temperature */
+void Task_Temperature(void const * argument)
+{
+  for(;;)
+  {
+    Temperature_Update(&FOC);
+    osDelay(10U);
+  }
+  /* USER CODE END Task_Temperature */
 }
 
 /* USER CODE BEGIN Header_Task_Encoder_Service */

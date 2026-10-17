@@ -106,6 +106,11 @@ void TRAJ_eval(void)
 	* @brief  Get trapezoidal profile position output
 	* @retval profile position output
  **/
+bool TRAJ_IsDone(void)
+{
+	return Traj.profile_done;
+}
+
 float TRAJ_Get_Y(void)
 {
 	return Traj.Y;

@@ -40,7 +40,7 @@ static void Sweep_ClearExcitation(void)
 	Sweep.active = false;
 	Sweep_ResetAccumulator();
 	MotorControl.is_ref = 0.0f;
-	MotorControl.speedShadow = 0.0f;
+	MotorControl.speed_Shadow = 0.0f;
 	__DMB();
 }
 
@@ -111,7 +111,7 @@ static void Sweep_Step(MotorControl_TypeDef *MotorControl, float fb)
 	ref = Sweep.dc_ref + Sweep.amp_ref * s;
 
 	if(Sweep.mode == SWEEP_MODE_SPEED)
-		MotorControl->speedShadow = ref;
+		MotorControl->speed_Shadow = ref;
 	else
 		MotorControl->is_ref = ref;
 

@@ -60,8 +60,10 @@ typedef struct
 	float calib_current;
 
 	/*sensorless low-speed chain: IF drag -> flux observer, thresholds in
-	  electrical rad/s (the observer's omega convention, see foc_sensorless.c)*/
-	float sl_if_speed;		/*IF drag-out target speed, handover to the observer here*/
+	  electrical rad/s (the observer's omega convention, see foc_sensorless.c).
+	  sl_if_speed is the one exception on the wire: the host sends it as
+	  mechanical Turns/s and protocol.c converts with 2*pi*pole_pairs*/
+	float sl_if_speed;		/*IF drag-out target speed, handover to the observer here (electrical rad/s)*/
 	float sl_if_lock;		/*IF hold-at-zero alignment time (s)*/
 	float sl_if_ramp;		/*IF speed ramp time 0 -> sl_if_speed (s)*/
 	float sl_redrag_hyst;	/*re-drag hysteresis time below the mapped speed (s)*/
@@ -90,10 +92,10 @@ typedef struct
 	float fw_bw;
 	
 	bool isUseSpeedRamp;
-	float speedAcc;
-	float speedDec;
-	float speedRef;
-	float speedShadow;
+	float speed_Acc;
+	float speed_Dec;
+	float speed_ref;
+	float speed_Shadow;
 	float speed_Kp;
 	float speed_Ki;
 	float current_output_limit;
@@ -101,10 +103,10 @@ typedef struct
 	bool posTrajUpdated;
 	bool isReachTargetPos;
 	float pos_error_window;
-	float posAcc;
-	float posDec;
-	float posRef;
-	float posShadow;
+	float pos_Acc;
+	float pos_Dec;
+	float pos_ref;
+	float pos_Shadow;
 	float pos_Kp;
 	float pos_Kd;
 	float speed_output_limit;

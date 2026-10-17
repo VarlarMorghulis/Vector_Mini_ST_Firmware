@@ -1,5 +1,7 @@
 #include "foc_pid.h"
 
+#include <stdbool.h>
+
 #include "utils.h"
 #include "hw_conf.h"
 
@@ -12,13 +14,17 @@ float Speed_PI_Ctrl(PID_TypeDef *PID)
 {
 	PID->error = PID->ref_value - PID->fbk_value;
 	
-	PID->error_sum += PID->error * PID->Ki * Speed_Ts;
-	
-	PID->error_sum = constrain(PID->error_sum, -1.0f, 1.0f);
-	
-	/*disable integral once error is too large to reduce overshot*/
-	if(PID->error > 0.7f * PID->ref_value || PID->error < -0.7f * PID->ref_value)
-		PID->error_sum = 0.0f;
+	/*Keep the integral term during position holding so the speed loop can
+	  generate the torque required by a constant external load. Stop integrating
+	  only when the output is already saturated in the same direction as the
+	  speed error.*/
+	float integral_candidate = PID->error_sum + PID->error * PID->Ki * Speed_Ts;
+	float unsaturated_output = PID->Kp * PID->error + integral_candidate;
+	bool drives_high = (unsaturated_output > 1.0f && PID->error > 0.0f);
+	bool drives_low  = (unsaturated_output < -1.0f && PID->error < 0.0f);
+
+	if(!drives_high && !drives_low)
+		PID->error_sum = constrain(integral_candidate, -1.0f, 1.0f);
 	
 	PID->output = PID->Kp * PID->error + PID->error_sum;
 	

@@ -46,8 +46,6 @@ void FOC20kHzIRQHandler(void)
 	/*park transform*/
 	Park_Transform(FOC.Ialpha, FOC.Ibeta, FOC.theta_e, &FOC.Id, &FOC.Iq);
 	
-	Temperature_Update(&FOC);
-	
 	if(MotorControl.isUseSensorless == true)
 	{
 		Sensorless_Update(&FOC, &MotorControl, &Fluxobserver, &Sensorless);

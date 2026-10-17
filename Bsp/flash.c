@@ -218,6 +218,25 @@ void flash_read_param(void)
 
 	flash_read_data(FLASH_PARAM_START_ADDR, param_buffer, param_size);
 	memcpy(&InterfaceParam, param_buffer, param_size);
+	/*v5 lacks the reserved slot. Preserve its calibration during migration.*/
+	if(InterfaceParam.version == 5U && InterfaceParam.payload_size == param_size - sizeof(float))
+	{
+		uint32_t old_crc;
+		uint32_t old_crc_offset = param_size - sizeof(float) - sizeof(uint32_t);
+		memcpy(&old_crc, param_buffer + old_crc_offset, sizeof(old_crc));
+		if(old_crc == flash_crc32(param_buffer, old_crc_offset))
+		{
+			uint32_t insert_offset = (uint32_t)offsetof(InterfaceParam_TypeDef, reserved_speed_pi_rate);
+			uint8_t *parameters = (uint8_t *)&InterfaceParam;
+			memmove(parameters + insert_offset + sizeof(float), parameters + insert_offset,
+			        param_size - sizeof(float) - insert_offset);
+			InterfaceParam.reserved_speed_pi_rate = 1.0f;
+			InterfaceParam.version = PARAM_FLASH_VERSION;
+			InterfaceParam.payload_size = param_size;
+			InterfaceParam.crc32 = flash_crc32(parameters,
+								(uint32_t)offsetof(InterfaceParam_TypeDef, crc32));
+		}
+	}
 	if(InterfaceParam.version != PARAM_FLASH_VERSION ||
 	   InterfaceParam.payload_size != sizeof(InterfaceParam_TypeDef) ||
 	   InterfaceParam.crc32 != flash_crc32((const uint8_t *)&InterfaceParam,
