@@ -19,6 +19,9 @@
 #define SENSING_CURR_FACTOR		(float)(3.3f / 4095.0f / CURRENT_AMP_GAIN / SENSING_RES)
 /*minimum low-side conduction window for the TIM1 current sample*/
 #define CURRENT_RECONSTRUCTION_GUARD	500U
+/*TIM1 CH5 zero-vector trigger and the ODrive-style offset time constant*/
+#define CURRENT_OFFSET_TRIGGER			100U
+#define CURRENT_OFFSET_TAU			0.2f
 
 /*bus voltagge R1 R2 (kohm)*/
 #define VBUS_R1					15.0f

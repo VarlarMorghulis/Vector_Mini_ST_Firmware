@@ -25,6 +25,8 @@
 #include "common_inc.h"
 /* USER CODE END Includes */
 
+extern MotorControl_TypeDef MotorControl;
+
 /* Private typedef -----------------------------------------------------------*/
 /* USER CODE BEGIN TD */
 
@@ -304,7 +306,12 @@ void HAL_ADCEx_InjectedConvCpltCallback(ADC_HandleTypeDef *hadc)
 {
 	if(hadc == &hadc2)
 	{		
-		FOC20kHzIRQHandler();
+		/*TRGO2 produces the V7 offset sample at low CNT and the real-current
+		  sample near ARR. Only the latter may advance the FOC state machine.*/
+		if(TIM1->CNT < (TIM1->ARR >> 1))
+			Current_Offset_Update(&MotorControl);
+		else
+			FOC20kHzIRQHandler();
 	}
 }
 

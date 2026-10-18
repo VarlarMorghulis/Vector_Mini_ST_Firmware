@@ -68,6 +68,28 @@ void Vbus_Update(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl)
 }
 
 /**
+ * @brief  Track the three current-sense offsets from the V7 sample
+ * @param  *MotorControl: MotorControl struct pointer
+ */
+void Current_Offset_Update(MotorControl_TypeDef *MotorControl)
+{
+	const float alpha = Current_Ts / CURRENT_OFFSET_TAU;
+	uint32_t ccr_a = TIM1->CCR1;
+	uint32_t ccr_b = TIM1->CCR2;
+	uint32_t ccr_c = TIM1->CCR3;
+
+	/*The V7 sample is valid only while all three upper devices remain on.*/
+	if(ccr_a > CURRENT_OFFSET_TRIGGER &&
+	   ccr_b > CURRENT_OFFSET_TRIGGER &&
+	   ccr_c > CURRENT_OFFSET_TRIGGER)
+	{
+		MotorControl->A_Offset += ((float)CURRENT_ADC->IA_ADC_CHANNEL - MotorControl->A_Offset) * alpha;
+		MotorControl->B_Offset += ((float)CURRENT_ADC->IB_ADC_CHANNEL - MotorControl->B_Offset) * alpha;
+		MotorControl->C_Offset += ((float)CURRENT_ADC->IC_ADC_CHANNEL - MotorControl->C_Offset) * alpha;
+	}
+}
+
+/**
 	* @brief  Three phase current sensing and calculating
 	* @param  *FOC: FOC struct pointer
 	* @param  *MotorControl: MotorControl struct pointer
