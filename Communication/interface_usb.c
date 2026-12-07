@@ -69,6 +69,8 @@ typedef struct
 #define VL_CH_TEMPERATURE             0x0042U
 #define VL_CH_POS_E_ONBOARD           0x005CU
 #define VL_CH_POS_E_EXTERNAL          0x005EU
+#define VL_CH_SPEED_SENSORLESS        0x0060U
+#define VL_CH_POS_E_SENSORLESS        0x0062U
 
 static uint8_t VL_BootSeq;
 static uint8_t VL_BootOp;
@@ -260,6 +262,8 @@ static bool USB_StreamChannelKnown(uint16_t id)
 		case VL_CH_POS_M_EXTERNAL:
 		case VL_CH_POS_E_ONBOARD:
 		case VL_CH_POS_E_EXTERNAL:
+		case VL_CH_SPEED_SENSORLESS:
+		case VL_CH_POS_E_SENSORLESS:
 			return true;
 		default:
 			return false;
@@ -280,20 +284,22 @@ static float USB_StreamValue(const USBStreamSnapshot_TypeDef *snapshot, uint16_t
 	switch(id)
 	{
 		case VL_CH_CURRENT_REF: return snapshot->current_ref;
-		case VL_CH_SPEED_REF: return snapshot->speed_ref / _2PI;
-		case VL_CH_POSITION_REF: return snapshot->position_ref / _2PI;
+		case VL_CH_SPEED_REF: return snapshot->speed_ref * ONE_BY_2PI;
+		case VL_CH_POSITION_REF: return snapshot->position_ref * ONE_BY_2PI;
 		case VL_CH_VBUS: return snapshot->vbus;
 		case VL_CH_IA: return snapshot->ia;
 		case VL_CH_IB: return snapshot->ib;
 		case VL_CH_IC: return snapshot->ic;
 		case VL_CH_ID: return snapshot->id;
 		case VL_CH_IQ: return snapshot->iq;
-		case VL_CH_SPEED_ONBOARD: return snapshot->speed_onboard / _2PI;
-		case VL_CH_POS_M_ONBOARD: return snapshot->pos_m_onboard / _2PI;
-		case VL_CH_SPEED_EXTERNAL: return snapshot->speed_external / _2PI;
-		case VL_CH_POS_M_EXTERNAL: return snapshot->pos_m_external / _2PI;
-		case VL_CH_POS_E_ONBOARD: return snapshot->pos_e_onboard / _2PI;
-		case VL_CH_POS_E_EXTERNAL: return snapshot->pos_e_external / _2PI;
+		case VL_CH_SPEED_ONBOARD: return snapshot->speed_onboard * ONE_BY_2PI;
+		case VL_CH_POS_M_ONBOARD: return snapshot->pos_m_onboard * ONE_BY_2PI;
+		case VL_CH_SPEED_EXTERNAL: return snapshot->speed_external * ONE_BY_2PI;
+		case VL_CH_POS_M_EXTERNAL: return snapshot->pos_m_external * ONE_BY_2PI;
+		case VL_CH_POS_E_ONBOARD: return snapshot->pos_e_onboard * ONE_BY_2PI;
+		case VL_CH_POS_E_EXTERNAL: return snapshot->pos_e_external * ONE_BY_2PI;
+		case VL_CH_SPEED_SENSORLESS: return snapshot->speed_sensorless * ONE_BY_2PI;
+		case VL_CH_POS_E_SENSORLESS: return snapshot->pos_e_sensorless * ONE_BY_2PI;
 		default: return 0.0f;
 	}
 }
@@ -851,6 +857,8 @@ void USB_StreamCaptureIRQ(void)
 	snapshot.pos_m_external = External_Encoder.theta_mech;
 	snapshot.pos_e_onboard = OnBoard_Encoder.theta_elec;
 	snapshot.pos_e_external = External_Encoder.theta_elec;
+	snapshot.speed_sensorless = FOC.vel_m;
+	snapshot.pos_e_sensorless = FOC.theta_e;
 
 	(void)USB_StreamRingPushFromIRQ(&snapshot);
 }
@@ -879,8 +887,8 @@ bool USB_TxTaskService(void)
 	  sweep and the waveform stream interleaved fairly.*/
 	if(USB_SweepRingPop(&sweep_point))
 	{
-		const float mag = sqrtf(sweep_point.re * sweep_point.re +
-								sweep_point.im * sweep_point.im);
+		const float mag = __sqrtf(sweep_point.re * sweep_point.re +
+								  sweep_point.im * sweep_point.im);
 		float gain_db = (sweep_point.amp > 0.0f && mag > 0.0f)
 							? (20.0f * log10f(mag / sweep_point.amp))
 							: -300.0f;

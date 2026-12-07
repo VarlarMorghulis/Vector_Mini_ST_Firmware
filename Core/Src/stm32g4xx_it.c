@@ -216,10 +216,15 @@ void DMA1_Channel3_IRQHandler(void)
 void ADC1_2_IRQHandler(void)
 {
   /* USER CODE BEGIN ADC1_2_IRQn 0 */
-
+  if ((ADC2->ISR & ADC_ISR_JEOS) != 0U)
+  {
+    ADC2->ISR = (ADC_ISR_JEOC | ADC_ISR_JEOS);
+    if (TIM1->CNT < (PWM_TIM_PERIOD >> 1U))
+      Current_Offset_Update(&MotorControl);
+    else
+      FOC20kHzIRQHandler();
+  }
   /* USER CODE END ADC1_2_IRQn 0 */
-  HAL_ADC_IRQHandler(&hadc1);
-  HAL_ADC_IRQHandler(&hadc2);
   /* USER CODE BEGIN ADC1_2_IRQn 1 */
 
   /* USER CODE END ADC1_2_IRQn 1 */

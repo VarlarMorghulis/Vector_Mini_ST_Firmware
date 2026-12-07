@@ -9,8 +9,8 @@ typedef struct
 	uint32_t payload_size;
 	float node_id;
 	float can_baudrate;
-	
-	float currentoffset_a,currentoffset_b,currentoffset_c;
+	/*Reserved slots preserve the v6 Flash layout; offsets are RAM-only now.*/
+	uint32_t reserved_current_offset[3];
 	
 	float motor_pole_pairs;
 	float motor_phase_resistance;
@@ -41,7 +41,7 @@ typedef struct
 	float iq_ki;
 
 	float fw_margin;
-	float fw_rs_margin;
+	float fw_max_current;
 	float fw_bw;
 	
 	float speed_Acc;
@@ -78,7 +78,6 @@ typedef struct
 	uint32_t crc32;
 }InterfaceParam_TypeDef;
 
-/*Keep the v6 Flash layout; the former PI weight is now reserved.*/
 #define PARAM_FLASH_VERSION 6U
 
 /**

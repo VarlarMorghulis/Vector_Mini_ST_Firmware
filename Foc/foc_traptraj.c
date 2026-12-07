@@ -6,13 +6,13 @@
 Traj_TypeDef Traj;
 
 /**
-	* @brief  Trapzoidal profile plan 
-    * @param  target_position: target position (rad)
+	* @brief  Trapezoidal profile plan
+    * @param  position: target position (rad)
     * @param  start_position: start position (rad)
 	* @param  start_velocity: start velocity (rad/s)
-	* @param  Vmax: maximum velocity during  
-	* @param  Amax: maximum unsigned acceleration (rad/(s¡¤s)) 
-	* @param  Dmax: maximum unsigned deceleration (rad/(s¡¤s)) 
+	* @param  Vmax: maximum velocity during profile (rad/s)
+	* @param  Amax: maximum unsigned acceleration (rad/(s*s))
+	* @param  Dmax: maximum unsigned deceleration (rad/(s*s))
  **/
 void TRAJ_plan(float position, float start_position, float start_velocity, float Vmax, float Amax, float Dmax)
 {
@@ -34,14 +34,14 @@ void TRAJ_plan(float position, float start_position, float start_velocity, float
     Traj.t_dec = -Traj.vel / Traj.dec;
 
     // Integral of velocity ramps over the full accel and decel times to get
-    // minimum displacement required to reach cuising speed
+    // minimum displacement required to reach cruising speed
     float dXmin = 0.5f * Traj.t_acc * (Traj.vel + start_velocity) + 0.5f * Traj.t_dec * Traj.vel;
 
     // Are we displacing enough to reach cruising speed?
     if (s * distance < s * dXmin) {
         // Short move (triangle profile)
         Traj.vel = s
-                   * fast_sqrt(fast_max((Traj.dec * fast_sq(start_velocity) + 2.0f * Traj.acc * Traj.dec * distance)
+                   * __sqrtf(fast_max((Traj.dec * fast_sq(start_velocity) + 2.0f * Traj.acc * Traj.dec * distance)
                                     / (Traj.dec - Traj.acc),
                                 0.0f));
         Traj.t_acc = fast_max(0.0f, (Traj.vel - start_velocity) / Traj.acc);
@@ -63,7 +63,6 @@ void TRAJ_plan(float position, float start_position, float start_velocity, float
     Traj.tick         = 0;
     Traj.profile_done = false;
 }
-
 
 /**
 	* @brief  Evaluate trapezoidal profile output
@@ -100,27 +99,4 @@ void TRAJ_eval(void)
         Traj.Ydd          = 0.0f;
         Traj.profile_done = true;
     }
-}
-
-/**
-	* @brief  Get trapezoidal profile position output
-	* @retval profile position output
- **/
-bool TRAJ_IsDone(void)
-{
-	return Traj.profile_done;
-}
-
-float TRAJ_Get_Y(void)
-{
-	return Traj.Y;
-}
-
-/**
-	* @brief  Get trapezoidal profile velocity output
-	* @retval profile velocity output
- **/
-float TRAJ_Get_Yd(void)
-{
-	return Traj.Yd;
 }

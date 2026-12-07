@@ -37,6 +37,8 @@ typedef struct
 	float pos_m_external;
 	float pos_e_onboard;
 	float pos_e_external;
+	float speed_sensorless;
+	float pos_e_sensorless;
 }USBStreamSnapshot_TypeDef;
 
 #define VECTOR_BOOT_MAGIC_ADDR  ((uint32_t *)0x20007FF0U)

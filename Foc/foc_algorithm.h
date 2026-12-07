@@ -2,6 +2,8 @@
 #define __FOC_ALGORITHM_H__
 
 #include "data_type.h"
+#include "utils.h"
+#include "hw_conf.h"
 
 typedef struct
 {
@@ -30,25 +32,120 @@ typedef struct
 	float temp;
 }FOC_TypeDef;
 
-void Clarke_Transform(float a, float b, float c, float *alpha, float *beta);
-void Inverse_Clarke_Transform(float alpha, float beta, float *a, float *b, float *c);
-void Park_Transform(float alpha, float beta, float theta, float *d, float *q);
 /**
-  * @brief  Handle m.
+  * @brief  Clarke transform (abc -> alpha-beta)
   **/
-void Inverse_Park_Transform(float d, float q, float theta, float *alpha, float *beta);
-void SVM_ZeroInjection(float a, float b, float c, float *tA, float *tB, float *tC);
-void SVM_SectorJudge(float alpha, float beta, float *tA, float *tB, float *tC ,int32_t *sector);
-void Set_A_Duty(float duty);
-void Set_B_Duty(float duty);
-void Set_C_Duty(float duty);
+FOC_INLINE void Clarke_Transform(float a, float b, float c, float *alpha, float *beta)
+{
+	*alpha = a;
+	*beta  = (b - c) * ONE_BY_SQRT_3;
+}
 
 /**
-  * @brief  Handle e.
+  * @brief  Inverse Clarke transform (alpha-beta -> abc)
   **/
+FOC_INLINE void Inverse_Clarke_Transform(float alpha, float beta, float *a, float *b, float *c)
+{
+	float half_alpha   = -0.5f * alpha;
+	float sqrt3_2_beta = SQRT_3_BY_2 * beta;
+	*a = alpha;
+	*b = half_alpha + sqrt3_2_beta;
+	*c = half_alpha - sqrt3_2_beta;
+}
+
+/**
+  * @brief  Park transform (alpha-beta -> d-q)
+  **/
+FOC_INLINE void Park_Transform(float alpha, float beta, float theta, float *d, float *q)
+{
+	float sin_val;
+	float cos_val;
+	fast_sincos(theta, &sin_val, &cos_val);
+
+	*d =  alpha * cos_val + beta * sin_val;
+	*q = -alpha * sin_val + beta * cos_val;
+}
+
+/**
+  * @brief  Park transform consuming pre-launched CORDIC sin/cos results
+  **/
+FOC_INLINE void CORDIC_Park_Transform(float alpha, float beta, float *d, float *q)
+{
+	float sin_val;
+	float cos_val;
+	CORDIC_SinCos_Read(&sin_val, &cos_val);
+
+	*d =  alpha * cos_val + beta * sin_val;
+	*q = -alpha * sin_val + beta * cos_val;
+}
+
+/**
+  * @brief  Inverse Park transform (d-q -> alpha-beta)
+  **/
+FOC_INLINE void Inverse_Park_Transform(float d, float q, float theta, float *alpha, float *beta)
+{
+	float sin_val;
+	float cos_val;
+	fast_sincos(theta, &sin_val, &cos_val);
+
+	*alpha = d * cos_val - q * sin_val;
+	*beta  = d * sin_val + q * cos_val;
+}
+
+/**
+  * @brief  Inverse Park transform consuming pre-launched CORDIC sin/cos results
+  **/
+FOC_INLINE void CORDIC_Inverse_Park_Transform(float d, float q, float *alpha, float *beta)
+{
+	float sin_val;
+	float cos_val;
+	CORDIC_SinCos_Read(&sin_val, &cos_val);
+
+	*alpha = d * cos_val - q * sin_val;
+	*beta  = d * sin_val + q * cos_val;
+}
+
+/**
+  * @brief  SVPWM via midpoint (min-max) zero-sequence injection on abc voltages
+  **/
+FOC_INLINE void SVM_ZeroInjection(float a, float b, float c, float *tA, float *tB, float *tC)
+{
+	float v_zero = 0.5f * (fast_max_3(a, b, c) + fast_min_3(a, b, c));
+	*tA = 0.5f - TWO_BY_3 * (a - v_zero);
+	*tB = 0.5f - TWO_BY_3 * (b - v_zero);
+	*tC = 0.5f - TWO_BY_3 * (c - v_zero);
+}
+
+FOC_INLINE void Set_A_Duty(float duty)
+{
+	TIM1->CCR1 = (uint16_t)(duty * PWM_TIM_PERIOD);
+}
+
+FOC_INLINE void Set_B_Duty(float duty)
+{
+	TIM1->CCR2 = (uint16_t)(duty * PWM_TIM_PERIOD);
+}
+
+FOC_INLINE void Set_C_Duty(float duty)
+{
+	TIM1->CCR3 = (uint16_t)(duty * PWM_TIM_PERIOD);
+}
+
+FOC_INLINE void PWM_TurnOnHighSides(void)
+{
+	TIM1->CCR1 = (uint16_t)(PWM_TIM_PERIOD);
+	TIM1->CCR2 = (uint16_t)(PWM_TIM_PERIOD);
+	TIM1->CCR3 = (uint16_t)(PWM_TIM_PERIOD);
+}
+
+FOC_INLINE void PWM_TurnOnLowSides(void)
+{
+	TIM1->CCR1 = 0;
+	TIM1->CCR2 = 0;
+	TIM1->CCR3 = 0;
+}
+
 void FOC_Voltage(FOC_TypeDef *FOC, float Vd_set, float Vq_set, float phase);
 void FOC_Current(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, float phase, float phase_vel);
 
-void PWM_TurnOnHighSides(void);
-void PWM_TurnOnLowSides(void);
 #endif

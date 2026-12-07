@@ -200,6 +200,11 @@
           <WinNumber>1</WinNumber>
           <ItemText>Fluxobserver</ItemText>
         </Ww>
+        <Ww>
+          <count>8</count>
+          <WinNumber>1</WinNumber>
+          <ItemText>FOC_Profile,0x0A</ItemText>
+        </Ww>
       </WatchWindow1>
       <MemoryWindow1>
         <Mm>

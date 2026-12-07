@@ -10,6 +10,8 @@
 #include "foc_param.h"
 #include "foc_errhandle.h"
 #include "encoder.h"
+#include "protocol.h"
+#include "parameter_catalog.h"
 
 CANMsg_TypeDef CANMsg;
 
@@ -23,6 +25,86 @@ extern ModeNow_TypeDef ModeLast;
 extern FOC_TypeDef FOC;
 extern Encoder_TypeDef OnBoard_Encoder,External_Encoder;
 extern InterfaceParam_TypeDef InterfaceParam;
+
+/*Wire IDs are assigned by the user-guide parameter order; each even ID writes
+  a value and the following odd ID reads it. Keep this list in that order.*/
+static const uint16_t CAN_VectorLinkParamIds[] =
+{
+	VL_PARAM_MODE, VL_PARAM_MOTOR_CONTROL_IS_REF,
+	VL_PARAM_MOTOR_CONTROL_SPEED_REF, VL_PARAM_MOTOR_CONTROL_POS_REF,
+	VL_PARAM_MOTOR_CONTROL_MOTOR_POLE_PAIRS,
+	VL_PARAM_ON_BOARD_ENCODER_ENABLE, VL_PARAM_ON_BOARD_ENCODER_TYPE,
+	VL_PARAM_ON_BOARD_ENCODER_SPI_BAUDRATE, VL_PARAM_ON_BOARD_ENCODER_DIR,
+	VL_PARAM_ON_BOARD_ENCODER_OFFSET,
+	VL_PARAM_EXTERNAL_ENCODER_ENABLE, VL_PARAM_EXTERNAL_ENCODER_TYPE,
+	VL_PARAM_EXTERNAL_ENCODER_SPI_BAUDRATE, VL_PARAM_EXTERNAL_ENCODER_DIR,
+	VL_PARAM_EXTERNAL_ENCODER_OFFSET,
+	VL_PARAM_MOTOR_CONTROL_IS_USE_SENSORLESS,
+	VL_PARAM_MOTOR_CONTROL_SL_IF_SPEED, VL_PARAM_MOTOR_CONTROL_SL_IF_LOCK,
+	VL_PARAM_MOTOR_CONTROL_SL_IF_RAMP, VL_PARAM_MOTOR_CONTROL_SL_REDRAG_HYST,
+	VL_PARAM_MOTOR_CONTROL_CALIB_CURRENT,
+	VL_PARAM_MOTOR_LIMIT_MAX_PHASE_RESISTANCE,
+	VL_PARAM_MOTOR_LIMIT_MAX_PHASE_INDUCTANCE,
+	VL_PARAM_MOTOR_LIMIT_MAX_CALIB_DUTY,
+	VL_PARAM_MOTOR_CONTROL_CURRENT_OUTPUT_LIMIT,
+	VL_PARAM_MOTOR_LIMIT_MAX_PHASE_CURRENT,
+	VL_PARAM_MOTOR_LIMIT_MIN_VBUS, VL_PARAM_MOTOR_LIMIT_MAX_VBUS,
+	VL_PARAM_MOTOR_CONTROL_SPEED_OUTPUT_LIMIT,
+	VL_PARAM_MOTOR_LIMIT_MAX_SPEED, VL_PARAM_MOTOR_LIMIT_MAX_TEMP,
+	VL_PARAM_CANMSG_NODE_ID, VL_PARAM_CANMSG_BAUDRATE,
+	VL_PARAM_MOTOR_LIMIT_CAN_HB_TIMEOUT,
+	VL_PARAM_MOTOR_CONTROL_IS_USE_CURRENT_DECOUPLING,
+	VL_PARAM_MOTOR_CONTROL_IS_USE_MTPA_FW,
+	VL_PARAM_MOTOR_CONTROL_ID_KP, VL_PARAM_MOTOR_CONTROL_ID_KI,
+	VL_PARAM_MOTOR_CONTROL_IQ_KP, VL_PARAM_MOTOR_CONTROL_IQ_KI,
+	VL_PARAM_MOTOR_CONTROL_CURRENT_BANDWIDTH,
+	VL_PARAM_MOTOR_CONTROL_SPEED_KP, VL_PARAM_MOTOR_CONTROL_SPEED_KI,
+	VL_PARAM_MOTOR_CONTROL_IS_USE_SPEED_RAMP,
+	VL_PARAM_MOTOR_CONTROL_SPEED_ACC, VL_PARAM_MOTOR_CONTROL_SPEED_DEC,
+	VL_PARAM_EXTERNAL_ENCODER_ZERO_COUNT,
+	VL_PARAM_MOTOR_CONTROL_POS_KP, VL_PARAM_MOTOR_CONTROL_POS_KD,
+	VL_PARAM_MOTOR_CONTROL_POS_ACC, VL_PARAM_MOTOR_CONTROL_POS_DEC
+};
+
+static bool CAN_ReadStatus(uint8_t param_id, float *value)
+{
+	if(value == NULL)
+		return false;
+	switch(param_id)
+	{
+		case 0x67U: *value = FOC.Vbus_filt; break;
+		case 0x69U: *value = FOC.Ibus_filt; break;
+		case 0x6BU: *value = FOC.Ia; break;
+		case 0x6DU: *value = FOC.Ib; break;
+		case 0x6FU: *value = FOC.Ic; break;
+		case 0x71U: *value = FOC.Id; break;
+		case 0x73U: *value = FOC.Iq; break;
+		case 0x75U: *value = OnBoard_Encoder.vel; break;
+		case 0x77U: *value = OnBoard_Encoder.pos; break;
+		case 0x79U: *value = External_Encoder.vel; break;
+		case 0x7BU: *value = External_Encoder.pos; break;
+		case 0x7DU: *value = FOC.temp; break;
+		case 0x7FU: *value = MotorControl.motor_phase_resistance * 1000.0f; break;
+		case 0x81U: *value = MotorControl.motor_d_inductance * 1000000.0f; break;
+		case 0x83U: *value = MotorControl.motor_q_inductance * 1000000.0f; break;
+		case 0x85U: *value = MotorControl.motor_flux * 1000.0f; break;
+		case 0x87U: *value = (float)Get_ErroNow(); break;
+		default: return false;
+	}
+	return true;
+}
+
+static uint16_t CAN_StatusWritableParamId(uint8_t param_id)
+{
+	switch(param_id)
+	{
+		case 0x7EU: return VL_PARAM_MOTOR_CONTROL_MOTOR_PHASE_RESISTANCE;
+		case 0x80U: return VL_PARAM_MOTOR_CONTROL_MOTOR_D_INDUCTANCE;
+		case 0x82U: return VL_PARAM_MOTOR_CONTROL_MOTOR_Q_INDUCTANCE;
+		case 0x84U: return VL_PARAM_MOTOR_CONTROL_MOTOR_FLUX;
+		default: return 0U;
+	}
+}
 
 static void FDCAN1_ConfigBitTiming(void)
 {
@@ -82,7 +164,7 @@ void FDCAN1_Param_Init(void)
 {
 	/* Parameter defaults/Flash are loaded before Board_Init reaches this point. */
 	if(CANMsg.baudrate < 100U || CANMsg.baudrate > 5000U)
-		CANMsg.baudrate = 100U;
+		CANMsg.baudrate = 1000U;
 	FDCAN1_ConfigBitTiming();
 	FDCAN1_ConfigFilter();
 	FDCAN1_StartWithNotification();
@@ -154,6 +236,8 @@ void CAN_SetEncoderState(int data)
 		External_Encoder.enable = ENCODER_DISABLE;
 	else if(enc2_enable == 1)
 		External_Encoder.enable = ENCODER_ENABLE;
+
+	Encoder_SyncPosErrorWindow(&MotorControl, &OnBoard_Encoder, &External_Encoder);
 }
 
 /**
@@ -208,6 +292,49 @@ int CAN_GetEncoderState(void)
 void CAN_ReceiveMessage_Update(CAN_PARAM_ID param_id, float data)
 {
 	int data_int = (int)data;
+	uint8_t wire_id = (uint8_t)param_id;
+	float value;
+	VL_Status_TypeDef status;
+
+	if(wire_id < 0x66U)
+	{
+		uint8_t index = (uint8_t)(wire_id >> 1);
+		if(index >= (sizeof(CAN_VectorLinkParamIds) / sizeof(CAN_VectorLinkParamIds[0])))
+			return;
+		if((wire_id & 1U) != 0U)
+		{
+			status = VectorLink_ReadParameter(CAN_VectorLinkParamIds[index], &value);
+			if(status == VL_STATUS_OK)
+				CAN_SendMessage_Update(param_id, value);
+			return;
+		}
+		if(index == 1U)
+			ModeSwitch_Handle(Current_Mode);
+		else if(index == 2U)
+			ModeSwitch_Handle(Speed_Mode);
+		else if(index == 3U)
+			ModeSwitch_Handle(Position_Mode);
+		status = VectorLink_WriteParameter(CAN_VectorLinkParamIds[index], data);
+		if(status == VL_STATUS_OK && VectorLink_ReadParameter(CAN_VectorLinkParamIds[index], &value) == VL_STATUS_OK)
+			CAN_SendMessage_Update((CAN_PARAM_ID)(wire_id + 1U), value);
+		return;
+	}
+	if(wire_id < 0x88U)
+	{
+		uint16_t status_param_id;
+		if((wire_id & 1U) != 0U)
+		{
+			if(CAN_ReadStatus(wire_id, &value))
+				CAN_SendMessage_Update(param_id, value);
+			return;
+		}
+		status_param_id = CAN_StatusWritableParamId(wire_id);
+		if(status_param_id != 0U &&
+		   VectorLink_WriteParameter(status_param_id, data) == VL_STATUS_OK &&
+		   VectorLink_ReadParameter(status_param_id, &value) == VL_STATUS_OK)
+			CAN_SendMessage_Update((CAN_PARAM_ID)(wire_id + 1U), value);
+		return;
+	}
 	
 	switch(param_id)
 	{
@@ -285,7 +412,7 @@ void CAN_ReceiveMessage_Update(CAN_PARAM_ID param_id, float data)
 		break;
 		
 		case CAN_SET_CURRENT_LIMIT:
-			if(data >= 0.0f && data <= 60.0f)
+			if(data >= 0.1f && data <= 40.0f)
 				MotorControl.current_output_limit = data;
 		break;
 		case CAN_GET_CURRENT_LIMIT:

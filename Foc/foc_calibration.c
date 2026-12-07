@@ -142,7 +142,10 @@ void Calib_Encoder_Service(void)
  **/
 static bool Calib_L_PulseStep(FOC_TypeDef *FOC, float hfi_voltage, HfiCalib_TypeDef *hfi)
 {
-	float proj = FOC->Ialpha * fast_cos(hfi->theta) + FOC->Ibeta * fast_sin(hfi->theta);
+	float s1, c1;
+	fast_sincos(hfi->theta, &s1, &c1);
+
+	float proj = FOC->Ialpha * c1 + FOC->Ibeta * s1;
 	float di   = proj - hfi->prev_proj;
 	hfi->prev_proj = proj;
 
@@ -157,9 +160,10 @@ static bool Calib_L_PulseStep(FOC_TypeDef *FOC, float hfi_voltage, HfiCalib_Type
 		{
 			float x = di / (hfi_voltage * Current_Ts);	/*inverse inductance, VESC: f_zv*di/V*/
 
+			/*Double-angle identities reuse (s1, c1): cos(2t) = c1^2 - s1^2, sin(2t) = 2*s1*c1*/
 			hfi->x_sum += x;
-			hfi->x_re2 += x * fast_cos(2.0f * hfi->theta);
-			hfi->x_im2 -= x * fast_sin(2.0f * hfi->theta);
+			hfi->x_re2 += x * (c1 * c1 - s1 * s1);
+			hfi->x_im2 -= x * (2.0f * s1 * c1);
 		}
 	}
 
@@ -179,7 +183,7 @@ static bool Calib_L_PulseStep(FOC_TypeDef *FOC, float hfi_voltage, HfiCalib_Type
 	float offset	= hfi->x_sum * (1.0f / 32.0f);
 	float re		= hfi->x_re2 * (1.0f / 32.0f);
 	float im		= hfi->x_im2 * (1.0f / 32.0f);
-	float amplitude	= 2.0f * fast_sqrt(re * re + im * im);
+	float amplitude	= 2.0f * __sqrtf(re * re + im * im);
 
 	hfi->mean_di = hfi->di_sum * (1.0f / 32.0f);
 	hfi->ld = 1.0f / (offset + amplitude);
@@ -221,59 +225,10 @@ void Task_Calib_R_L_Flux(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, M
 	static float we_flux;
 	static float voltage_norm,current_norm;
 
-	static float A_offset_sum,B_offset_sum,C_offset_sum;
-
-
 	switch(CalibStep)
 	{
 		case CS_NULL:
-			CalibStep = CS_ADC_OFFSET_START;
-		break;
-
-		case CS_ADC_OFFSET_START:
-		{
-			loop_count = 0;
-			time = 0;
-			CalibStep = CS_ADC_OFFSET_LOOP;
-		}
-		break;
-
-		case CS_ADC_OFFSET_LOOP:
-		{
-			A_offset_sum += (float)CURRENT_ADC->IA_ADC_CHANNEL;
-			B_offset_sum += (float)CURRENT_ADC->IB_ADC_CHANNEL;
-			C_offset_sum += (float)CURRENT_ADC->IC_ADC_CHANNEL;
-			if(time >= 1.0f)
-			{
-				CalibStep = CS_ADC_OFFSET_END;
-			}
-		}
-		break;
-
-		case CS_ADC_OFFSET_END:
-		{
-			/*keep the fractional part: truncating it here would leave a fixed
-			  sub-LSB bias in every Ia/Ib/Ic sample*/
-			MotorControl->A_Offset = A_offset_sum / (1.0f / Current_Ts);
-			MotorControl->B_Offset = B_offset_sum / (1.0f / Current_Ts);
-			MotorControl->C_Offset = C_offset_sum / (1.0f / Current_Ts);
-
-			A_offset_sum = 0;
-			B_offset_sum = 0;
-			C_offset_sum = 0;
-
-			if(MotorControl->A_Offset < 1948 || MotorControl->A_Offset > 2148 ||
-			   MotorControl->B_Offset < 1948 || MotorControl->B_Offset > 2148 ||
-			   MotorControl->C_Offset < 1948 || MotorControl->C_Offset > 2148	)
-			{
-				Set_ErrorNow(CurrentOffset_Error);
-				CalibStep = CS_NULL;
-			}
-			else
-			{
-				CalibStep = CS_MOTOR_R_START;
-			}
-		}
+			CalibStep = CS_MOTOR_R_START;
 		break;
 
 		case CS_MOTOR_R_START:
@@ -594,8 +549,8 @@ void Task_Calib_R_L_Flux(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, M
 					float id = FOC->Id;
 					float iq = FOC->Iq;
 
-					voltage_norm += fast_sqrt(vd * vd + vq * vq);
-					current_norm += fast_sqrt(id * id + iq * iq);
+					voltage_norm += __sqrtf(vd * vd + vq * vq);
+					current_norm += __sqrtf(id * id + iq * iq);
 				}
 				else
 				{

@@ -9,6 +9,8 @@
 #include "foc_param.h"
 #include "interface_can.h"
 #include "interface_usb.h"
+#include "parameter_catalog.h"
+#include "protocol.h"
 #include "utils.h"
 #include <string.h>
 
@@ -59,8 +61,8 @@ static const UART_ParamDesc_TypeDef UART_ParamTable[] =
 	{UART_POLEPARIS, "pol", "", 0U, true, true},
 	{UART_ENCODER_STATE, "enc_state", "", 0U, true, true},
 	{UART_CURRENT_CAL, "i_cal", "A", 2U, true, false},
-	{UART_CURRENT_LIMIT, "i_lim", "A", 2U, true, false},
-	{UART_SPEED_LIMIT, "spd_lim", "r/s", 2U, true, false},
+	{UART_CURRENT_LIMIT, "i_out_limit", "A", 2U, true, false},
+	{UART_SPEED_LIMIT, "spd_out_limit", "Turns/s", 1U, true, false},
 	{UART_SPEED_ACC, "spd_acc", "r/(s*s)", 2U, true, false},
 	{UART_SPEED_DEC, "spd_dec", "r/(s*s)", 2U, true, false},
 	{UART_SPEED_KP, "spd_kp", "", 2U, true, false},
@@ -85,12 +87,113 @@ static const UART_ParamDesc_TypeDef UART_ParamTable[] =
 	{UART_SPEED2_FILT, "spd2_filt", "r/s", 2U, false, false},
 	{UART_POS2_FILT, "pos2_filt", "r", 3U, false, false},
 	{UART_TEMP, "temp", "degC", 2U, false, false},
-	{UART_RS, "Rs", "mohm", 2U, false, false},
-	{UART_LD, "Ld", "uH", 2U, false, false},
-	{UART_LQ, "Lq", "uH", 2U, false, false},
-	{UART_FLUX, "Flux", "mWb", 2U, false, false},
-	{UART_ERROR, "error", "", 0U, false, true}
+	{UART_RS, "Rs", "mohm", 2U, true, false},
+	{UART_LD, "Ld", "uH", 2U, true, false},
+	{UART_LQ, "Lq", "uH", 2U, true, false},
+	{UART_FLUX, "Flux", "mWb", 2U, true, false},
+	{UART_ERROR, "error", "", 0U, false, true},
+	{UART_BOARD_ENABLE, "enc1_enable", "", 0U, true, true},
+	{UART_BOARD_TYPE, "enc1_type", "", 0U, false, true},
+	{UART_BOARD_SPI, "enc1_spi", "", 0U, true, true},
+	{UART_BOARD_DIR, "enc1_dir", "", 0U, true, true},
+	{UART_BOARD_OFFSET, "enc1_ofs", "", 0U, true, true},
+	{UART_EXTERNAL_ENABLE, "enc2_enable", "", 0U, true, true},
+	{UART_EXTERNAL_TYPE, "enc2_type", "", 0U, true, true},
+	{UART_EXTERNAL_SPI, "enc2_spi", "", 0U, true, true},
+	{UART_EXTERNAL_DIR, "enc2_dir", "", 0U, true, true},
+	{UART_EXTERNAL_OFFSET, "enc2_ofs", "", 0U, true, true},
+	{UART_SENSORLESS_ENABLE, "sensorless", "", 0U, true, true},
+	{UART_IF_SPEED, "if_speed", "Turns/s", 1U, true, false},
+	{UART_IF_LOCK, "if_lock", "s", 2U, true, false},
+	{UART_IF_RAMP, "if_ramp", "s", 1U, true, false},
+	{UART_IF_REDRAG, "if_redrag", "s", 2U, true, false},
+	{UART_MAX_RESISTANCE, "rs_limit", "mΩ", 1U, true, false},
+	{UART_MAX_INDUCTANCE, "l_limit", "μH", 1U, true, false},
+	{UART_MAX_CALIB_DUTY, "duty_limit", "", 2U, true, false},
+	{UART_MAX_PHASE_CURRENT, "i_max", "A", 1U, true, false},
+	{UART_MIN_VBUS, "v_min", "V", 1U, true, false},
+	{UART_MAX_VBUS, "v_max", "V", 1U, true, false},
+	{UART_MAX_SPEED, "spd_max", "Turns/s", 1U, true, false},
+	{UART_MAX_TEMP, "t_max", "degC", 1U, true, false},
+	{UART_DQ_DECOUPLING, "dq_decouple", "", 0U, true, true},
+	{UART_MTPA_FW, "mtpa_fw", "", 0U, true, true},
+	{UART_ID_KP, "id_kp", "", 2U, true, false},
+	{UART_ID_KI, "id_ki", "", 2U, true, false},
+	{UART_IQ_KP, "iq_kp", "", 2U, true, false},
+	{UART_IQ_KI, "iq_ki", "", 2U, true, false},
+	{UART_CURRENT_BANDWIDTH, "current_bw", "Hz", 0U, true, true},
+	{UART_SPEED_RAMP_ENABLE, "ramp_en", "", 0U, true, true},
+	{UART_POS_ZERO_POINT, "pos_zero", "Turns", 3U, true, false},
+	{UART_OFF_A, "off_a", "ADC", 0U, false, true},
+	{UART_OFF_B, "off_b", "ADC", 0U, false, true},
+	{UART_OFF_C, "off_c", "ADC", 0U, false, true}
 };
+
+static bool UART_VectorLinkParamId(UART_PARAM_ID id, uint16_t *param_id)
+{
+	if(param_id == NULL)
+		return false;
+	switch(id)
+	{
+		case UART_MODE: *param_id = VL_PARAM_MODE; break;
+		case UART_CURRENT_SET: *param_id = VL_PARAM_MOTOR_CONTROL_IQ_REF; break;
+		case UART_SPEED_SET: *param_id = VL_PARAM_MOTOR_CONTROL_SPEED_REF; break;
+		case UART_POS_SET: *param_id = VL_PARAM_MOTOR_CONTROL_POS_REF; break;
+		case UART_NODE_ID: *param_id = VL_PARAM_CANMSG_NODE_ID; break;
+		case UART_POLEPARIS: *param_id = VL_PARAM_MOTOR_CONTROL_MOTOR_POLE_PAIRS; break;
+		case UART_CURRENT_CAL: *param_id = VL_PARAM_MOTOR_CONTROL_CALIB_CURRENT; break;
+		case UART_CURRENT_LIMIT: *param_id = VL_PARAM_MOTOR_CONTROL_CURRENT_OUTPUT_LIMIT; break;
+		case UART_SPEED_LIMIT: *param_id = VL_PARAM_MOTOR_CONTROL_SPEED_OUTPUT_LIMIT; break;
+		case UART_SPEED_ACC: *param_id = VL_PARAM_MOTOR_CONTROL_SPEED_ACC; break;
+		case UART_SPEED_DEC: *param_id = VL_PARAM_MOTOR_CONTROL_SPEED_DEC; break;
+		case UART_SPEED_KP: *param_id = VL_PARAM_MOTOR_CONTROL_SPEED_KP; break;
+		case UART_SPEED_KI: *param_id = VL_PARAM_MOTOR_CONTROL_SPEED_KI; break;
+		case UART_POS_ACC: *param_id = VL_PARAM_MOTOR_CONTROL_POS_ACC; break;
+		case UART_POS_DEC: *param_id = VL_PARAM_MOTOR_CONTROL_POS_DEC; break;
+		case UART_POS_KP: *param_id = VL_PARAM_MOTOR_CONTROL_POS_KP; break;
+		case UART_POS_KD: *param_id = VL_PARAM_MOTOR_CONTROL_POS_KD; break;
+		case UART_CAN_BR: *param_id = VL_PARAM_CANMSG_BAUDRATE; break;
+		case UART_CAN_HB: *param_id = VL_PARAM_MOTOR_LIMIT_CAN_HB_TIMEOUT; break;
+		case UART_RS: *param_id = VL_PARAM_MOTOR_CONTROL_MOTOR_PHASE_RESISTANCE; break;
+		case UART_LD: *param_id = VL_PARAM_MOTOR_CONTROL_MOTOR_D_INDUCTANCE; break;
+		case UART_LQ: *param_id = VL_PARAM_MOTOR_CONTROL_MOTOR_Q_INDUCTANCE; break;
+		case UART_FLUX: *param_id = VL_PARAM_MOTOR_CONTROL_MOTOR_FLUX; break;
+		case UART_BOARD_ENABLE: *param_id = VL_PARAM_ON_BOARD_ENCODER_ENABLE; break;
+		case UART_BOARD_TYPE: *param_id = VL_PARAM_ON_BOARD_ENCODER_TYPE; break;
+		case UART_BOARD_SPI: *param_id = VL_PARAM_ON_BOARD_ENCODER_SPI_BAUDRATE; break;
+		case UART_BOARD_DIR: *param_id = VL_PARAM_ON_BOARD_ENCODER_DIR; break;
+		case UART_BOARD_OFFSET: *param_id = VL_PARAM_ON_BOARD_ENCODER_OFFSET; break;
+		case UART_EXTERNAL_ENABLE: *param_id = VL_PARAM_EXTERNAL_ENCODER_ENABLE; break;
+		case UART_EXTERNAL_TYPE: *param_id = VL_PARAM_EXTERNAL_ENCODER_TYPE; break;
+		case UART_EXTERNAL_SPI: *param_id = VL_PARAM_EXTERNAL_ENCODER_SPI_BAUDRATE; break;
+		case UART_EXTERNAL_DIR: *param_id = VL_PARAM_EXTERNAL_ENCODER_DIR; break;
+		case UART_EXTERNAL_OFFSET: *param_id = VL_PARAM_EXTERNAL_ENCODER_OFFSET; break;
+		case UART_SENSORLESS_ENABLE: *param_id = VL_PARAM_MOTOR_CONTROL_IS_USE_SENSORLESS; break;
+		case UART_IF_SPEED: *param_id = VL_PARAM_MOTOR_CONTROL_SL_IF_SPEED; break;
+		case UART_IF_LOCK: *param_id = VL_PARAM_MOTOR_CONTROL_SL_IF_LOCK; break;
+		case UART_IF_RAMP: *param_id = VL_PARAM_MOTOR_CONTROL_SL_IF_RAMP; break;
+		case UART_IF_REDRAG: *param_id = VL_PARAM_MOTOR_CONTROL_SL_REDRAG_HYST; break;
+		case UART_MAX_RESISTANCE: *param_id = VL_PARAM_MOTOR_LIMIT_MAX_PHASE_RESISTANCE; break;
+		case UART_MAX_INDUCTANCE: *param_id = VL_PARAM_MOTOR_LIMIT_MAX_PHASE_INDUCTANCE; break;
+		case UART_MAX_CALIB_DUTY: *param_id = VL_PARAM_MOTOR_LIMIT_MAX_CALIB_DUTY; break;
+		case UART_MAX_PHASE_CURRENT: *param_id = VL_PARAM_MOTOR_LIMIT_MAX_PHASE_CURRENT; break;
+		case UART_MIN_VBUS: *param_id = VL_PARAM_MOTOR_LIMIT_MIN_VBUS; break;
+		case UART_MAX_VBUS: *param_id = VL_PARAM_MOTOR_LIMIT_MAX_VBUS; break;
+		case UART_MAX_SPEED: *param_id = VL_PARAM_MOTOR_LIMIT_MAX_SPEED; break;
+		case UART_MAX_TEMP: *param_id = VL_PARAM_MOTOR_LIMIT_MAX_TEMP; break;
+		case UART_DQ_DECOUPLING: *param_id = VL_PARAM_MOTOR_CONTROL_IS_USE_CURRENT_DECOUPLING; break;
+		case UART_MTPA_FW: *param_id = VL_PARAM_MOTOR_CONTROL_IS_USE_MTPA_FW; break;
+		case UART_ID_KP: *param_id = VL_PARAM_MOTOR_CONTROL_ID_KP; break;
+		case UART_ID_KI: *param_id = VL_PARAM_MOTOR_CONTROL_ID_KI; break;
+		case UART_IQ_KP: *param_id = VL_PARAM_MOTOR_CONTROL_IQ_KP; break;
+		case UART_IQ_KI: *param_id = VL_PARAM_MOTOR_CONTROL_IQ_KI; break;
+		case UART_CURRENT_BANDWIDTH: *param_id = VL_PARAM_MOTOR_CONTROL_CURRENT_BANDWIDTH; break;
+		case UART_SPEED_RAMP_ENABLE: *param_id = VL_PARAM_MOTOR_CONTROL_IS_USE_SPEED_RAMP; break;
+		case UART_POS_ZERO_POINT: *param_id = VL_PARAM_EXTERNAL_ENCODER_ZERO_COUNT; break;
+		default: return false;
+	}
+	return true;
+}
 
 /**
 	* @brief  Find a UART parameter descriptor by its three-character id
@@ -440,8 +543,11 @@ static void UART_FormatEncoderState(void)
  **/
 static UARTRXError_TypeDef UART_ReadValue(UART_PARAM_ID id, float *value)
 {
+	uint16_t param_id;
 	if(value == NULL)
 		return UART_DATA_INVALID;
+	if(UART_VectorLinkParamId(id, &param_id))
+		return VectorLink_ReadParameter(param_id, value) == VL_STATUS_OK ? UART_NO_ERROR : UART_DATA_INVALID;
 
 	switch(id)
 	{
@@ -481,6 +587,9 @@ static UARTRXError_TypeDef UART_ReadValue(UART_PARAM_ID id, float *value)
 		case UART_LD: *value = MotorControl.motor_d_inductance * 1000000.0f; return UART_NO_ERROR;
 		case UART_LQ: *value = MotorControl.motor_q_inductance * 1000000.0f; return UART_NO_ERROR;
 		case UART_FLUX: *value = MotorControl.motor_flux * 1000.0f; return UART_NO_ERROR;
+		case UART_OFF_A: *value = MotorControl.A_Offset; return UART_NO_ERROR;
+		case UART_OFF_B: *value = MotorControl.B_Offset; return UART_NO_ERROR;
+		case UART_OFF_C: *value = MotorControl.C_Offset; return UART_NO_ERROR;
 		case UART_ERROR: *value = (float)MotorControl.ErrorNow; return UART_NO_ERROR;
 		default: return UART_UNKNOWNED_PARAM;
 	}
@@ -496,6 +605,18 @@ static UARTRXError_TypeDef UART_ReadValue(UART_PARAM_ID id, float *value)
 static UARTRXError_TypeDef UART_WriteValue(UART_PARAM_ID id, float value, bool is_float)
 {
 	int32_t data_int;
+	uint16_t param_id;
+	if(UART_VectorLinkParamId(id, &param_id))
+	{
+		(void)is_float;
+		if(id == UART_CURRENT_SET)
+			ModeSwitch_Handle(Current_Mode);
+		else if(id == UART_SPEED_SET)
+			ModeSwitch_Handle(Speed_Mode);
+		else if(id == UART_POS_SET)
+			ModeSwitch_Handle(Position_Mode);
+		return VectorLink_WriteParameter(param_id, value) == VL_STATUS_OK ? UART_NO_ERROR : UART_DATA_OUT_OF_RANGE;
+	}
 
 	switch(id)
 	{
@@ -554,7 +675,7 @@ static UARTRXError_TypeDef UART_WriteValue(UART_PARAM_ID id, float value, bool i
 			return UART_NO_ERROR;
 
 		case UART_CURRENT_LIMIT:
-			if(value < 0.0f || value > 60.0f)
+			if(value < 0.1f || value > 40.0f)
 				return UART_DATA_OUT_OF_RANGE;
 			MotorControl.current_output_limit = value;
 			return UART_NO_ERROR;

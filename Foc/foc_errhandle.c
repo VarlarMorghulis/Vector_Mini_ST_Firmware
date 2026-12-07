@@ -5,25 +5,18 @@
 #include "foc_mtpa_fw.h"
 #include "foc_calibration.h"
 #include "foc_pid.h"
+#include "encoder.h"
 
 extern MotorControl_TypeDef MotorControl;
 extern FOC_TypeDef FOC;
 extern PID_TypeDef PID_Speed;
 extern PID_TypeDef PID_Position;
+extern Encoder_TypeDef OnBoard_Encoder, External_Encoder;
 extern ModeNow_TypeDef  ModeLast;
 extern ErrorNow_TypeDef ErrorLast;
 extern CalibStep_TyepeDef CalibStep;
 
 bool is_Mode_Error_Change;
-
-/**
-	* @brief  Get current motor mode
-	* @retval current mode
- **/
-ModeNow_TypeDef Get_ModeNow(void)
-{
-	return MotorControl.ModeNow;
-}
 
 /**
 	* @brief  Set current motor mode
@@ -35,24 +28,6 @@ void Set_ModeNow(ModeNow_TypeDef tModeNow)
 		Calib_Abort();
 
 	MotorControl.ModeNow = tModeNow;
-}
-
-/**
-	* @brief  Get current motor error
-	* @retval current error
- **/
-ErrorNow_TypeDef Get_ErroNow(void)
-{
-	return MotorControl.ErrorNow;
-}
-
-/**
-	* @brief  Set current motor error
-	* @param  tErrorNow: error to set
- **/
-void Set_ErrorNow(ErrorNow_TypeDef tErrorNow)
-{
-	MotorControl.ErrorNow = tErrorNow;
 }
 
 /**
@@ -92,6 +67,17 @@ void ModeSwitch_Handle(ModeNow_TypeDef mode_set)
 {
 	if(MotorControl.ModeNow == Motor_Disable && MotorControl.ErrorNow == No_Error)
 	{
+		Encoder_TypeDef *primary_enc = Encoder_GetPrimary(&OnBoard_Encoder, &External_Encoder);
+		if((mode_set == Calib_EncoderOffset || mode_set == Position_Mode || mode_set == Set_ZeroPosition) &&
+		   (MotorControl.isUseSensorless || primary_enc == NULL))
+		{
+			return;
+		}
+		if((mode_set == Current_Mode || mode_set == Speed_Mode) &&
+		   (!MotorControl.isUseSensorless && primary_enc == NULL))
+		{
+			return;
+		}
 		Set_ModeNow(mode_set);
 	}
 

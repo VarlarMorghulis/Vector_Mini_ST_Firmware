@@ -90,6 +90,7 @@ static void Sweep_FinishPoint(void)
 static void Sweep_Step(MotorControl_TypeDef *MotorControl, float fb)
 {
 	float s;
+	float c;
 	float ref;
 
 	Sweep.phase += Sweep.phase_inc;
@@ -107,7 +108,10 @@ static void Sweep_Step(MotorControl_TypeDef *MotorControl, float fb)
 		return;
 	}
 
-	s = fast_sin(Sweep.phase);
+	/*Sweep.phase is bounded in [0, _2PI), so feed CORDIC directly without
+	  angle wrapping; one 6-cycle hardware op returns both cos and sin.*/
+	CORDIC_SinCos_StartNorm(Sweep.phase);
+	CORDIC_SinCos_Read(&s, &c);
 	ref = Sweep.dc_ref + Sweep.amp_ref * s;
 
 	if(Sweep.mode == SWEEP_MODE_SPEED)
@@ -117,7 +121,7 @@ static void Sweep_Step(MotorControl_TypeDef *MotorControl, float fb)
 
 	if(Sweep.period_count >= Sweep.settle_periods)
 	{
-		Sweep.acc_re += fb * fast_cos(Sweep.phase);
+		Sweep.acc_re += fb * c;
 		Sweep.acc_im += fb * s;
 		Sweep.sample_count++;
 	}

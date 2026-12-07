@@ -85,11 +85,13 @@ typedef struct
 	float iq_Kp;
 	float iq_Ki;
 
-	/*field weakening: umax = fw_margin * Vbus / sqrt(3),
-	  fw_bw is the voltage-loop bandwidth (rad/s), gain scheduled by 1/(we*Ld)*/
+	/*field weakening: umax = fw_margin * Vbus / sqrt(3), kept below the 0.95
+	  modulation limit of FOC_Current so the current PI keeps headroom;
+	  fw_bw is the voltage-loop bandwidth (rad/s), gain scheduled by 1/(we*Ld);
+	  fw_max_current (>= 0, A) caps |did| (0 disables FW while keeping MTPA)*/
 	float fw_margin;
-	float fw_rs_margin;
 	float fw_bw;
+	float fw_max_current;
 	
 	bool isUseSpeedRamp;
 	float speed_Acc;

@@ -15,11 +15,7 @@ extern CANMsg_TypeDef CANMsg;
 void Param_Return_Default(void)
 {
 	CANMsg.node_id 						= 0x00;
-	CANMsg.baudrate					= 100U;
-	
-	MotorControl.A_Offset 				= 2048.0f;
-	MotorControl.B_Offset				= 2048.0f;
-	MotorControl.C_Offset 				= 2048.0f;
+	CANMsg.baudrate					= 1000U;
 	
 	MotorControl.motor_pole_pairs 		= 7;
 	
@@ -39,16 +35,16 @@ void Param_Return_Default(void)
 	External_Encoder.zero_count			= 0;
 	memset(&External_Encoder.offset_lut, 0, 128 * 4);
 	
-	MotorControl.current_bandwidth		= 200.0f;
+	MotorControl.current_bandwidth		= 100.0f;
 	MotorControl.isUseSensorless		= false;
 	MotorControl.isUseCurrentDecoupling = false;
 	MotorControl.isUseMTPA_FW			= false;
 	MotorControl.isUseSpeedRamp			= true;
 	MotorControl.iq_ref					= 0.0f;
 	MotorControl.is_ref					= 0.0f;
-	MotorControl.fw_margin				= 0.95f;
-	MotorControl.fw_rs_margin			= 2.5f;
+	MotorControl.fw_margin				= 0.90f;
 	MotorControl.fw_bw					= 20.0f;
+	MotorControl.fw_max_current			= 5.0f;
 	MotorControl.speed_ref				= 0.0f;
 	MotorControl.pos_ref				= 0.0f;
 	MotorControl.motor_phase_resistance	= 0.0f;
@@ -105,6 +101,8 @@ void Param_Return_Default(void)
 	Sweep.spd_settle					= 5U;
 	Sweep.spd_integ						= 10U;
 
+	Encoder_SyncPosErrorWindow(&MotorControl, &OnBoard_Encoder, &External_Encoder);
+
 	MotorControl.ModeNow = Save_Param;
 }
 
@@ -117,10 +115,9 @@ void Param_Upload(void)
 	InterfaceParam.payload_size = sizeof(InterfaceParam_TypeDef);
 	InterfaceParam.node_id				  = (float)CANMsg.node_id;
 	InterfaceParam.can_baudrate		  = (float)CANMsg.baudrate;
-	
-	InterfaceParam.currentoffset_a 		  = MotorControl.A_Offset;
-	InterfaceParam.currentoffset_b 		  = MotorControl.B_Offset;
-	InterfaceParam.currentoffset_c 		  = MotorControl.C_Offset;
+	InterfaceParam.reserved_current_offset[0] = 0U;
+	InterfaceParam.reserved_current_offset[1] = 0U;
+	InterfaceParam.reserved_current_offset[2] = 0U;
 	
 	InterfaceParam.motor_pole_pairs 	  = (float)MotorControl.motor_pole_pairs;
 	InterfaceParam.motor_phase_resistance = MotorControl.motor_phase_resistance;
@@ -172,7 +169,7 @@ void Param_Upload(void)
 	InterfaceParam.iq_ki 				  = MotorControl.iq_Ki;
 
 	InterfaceParam.fw_margin			  = MotorControl.fw_margin;
-	InterfaceParam.fw_rs_margin			  = MotorControl.fw_rs_margin;
+	InterfaceParam.fw_max_current		  = MotorControl.fw_max_current;
 	InterfaceParam.fw_bw				  = MotorControl.fw_bw;
 	
 	InterfaceParam.limit_min_vbus 		  = MotorLimit.min_vbus;
@@ -210,10 +207,6 @@ void Param_Download(void)
 	{
 		CANMsg.node_id 						= (uint8_t)InterfaceParam.node_id;
 		CANMsg.baudrate					= (uint32_t)InterfaceParam.can_baudrate;
-		
-		MotorControl.A_Offset 				= InterfaceParam.currentoffset_a;
-		MotorControl.B_Offset 				= InterfaceParam.currentoffset_b;
-		MotorControl.C_Offset 				= InterfaceParam.currentoffset_c;
 		
 		MotorControl.motor_pole_pairs 		= (int32_t)InterfaceParam.motor_pole_pairs;
 		MotorControl.motor_phase_resistance = InterfaceParam.motor_phase_resistance;
@@ -254,6 +247,10 @@ void Param_Download(void)
 		MotorControl.isUseSensorless		= InterfaceParam.is_use_sensorless != 0.0f;
 		MotorControl.isUseCurrentDecoupling = InterfaceParam.is_use_current_decoupling != 0.0f;
 		MotorControl.isUseMTPA_FW			= InterfaceParam.is_use_mtpa_fw != 0.0f;
+		if(MotorControl.isUseSensorless && MotorControl.isUseMTPA_FW)
+		{
+			MotorControl.isUseMTPA_FW = false;
+		}
 		MotorControl.isUseSpeedRamp			= InterfaceParam.is_use_speed_ramp != 0.0f;
 		MotorControl.iq_ref					= InterfaceParam.current_ref;
 		MotorControl.is_ref					= InterfaceParam.is_ref;
@@ -265,8 +262,10 @@ void Param_Download(void)
 		MotorControl.iq_Ki 					= InterfaceParam.iq_ki;
 
 		MotorControl.fw_margin				= InterfaceParam.fw_margin;
-		MotorControl.fw_rs_margin			= InterfaceParam.fw_rs_margin;
 		MotorControl.fw_bw					= InterfaceParam.fw_bw;
+		MotorControl.fw_max_current			=
+			(InterfaceParam.fw_max_current >= 0.0f && InterfaceParam.fw_max_current <= 40.0f)
+			? InterfaceParam.fw_max_current : 5.0f;
 
 		MotorLimit.min_vbus 				= InterfaceParam.limit_min_vbus;
 		MotorLimit.max_vbus 				= InterfaceParam.limit_max_vbus;
@@ -284,5 +283,7 @@ void Param_Download(void)
 		MotorControl.pos_Kd 				= InterfaceParam.pos_kd;
 			
 		MotorLimit.can_hb_timeout 			= (int32_t)InterfaceParam.can_hb_timeout;
+
+		Encoder_SyncPosErrorWindow(&MotorControl, &OnBoard_Encoder, &External_Encoder);
 	}
 }

@@ -49,5 +49,7 @@ void VectorLink_Init(VL_EnterBootCallback enter_boot,
 					 VL_SweepRequestCallback sweep_request);
 void VectorLink_ProcessBytes(const uint8_t *data, uint16_t length);
 uint16_t VectorLink_Crc16Ccitt(const uint8_t *data, uint16_t len);
+VL_Status_TypeDef VectorLink_ReadParameter(uint16_t param_id, float *value);
+VL_Status_TypeDef VectorLink_WriteParameter(uint16_t param_id, float value);
 
 #endif

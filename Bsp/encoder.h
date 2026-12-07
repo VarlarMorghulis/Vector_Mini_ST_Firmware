@@ -2,6 +2,7 @@
 #define __ENCODER_H__
 
 #include "main.h"
+#include <stdbool.h>
 #include "foc_algorithm.h"
 #include "data_type.h"
 
@@ -102,33 +103,54 @@ typedef struct
 #define EXT_ENC_CS_ENABLE  EXT_ENC_CS_GPIO_Port->BSRR = (uint32_t)EXT_ENC_CS_Pin << 16U
 #define EXT_ENC_CS_DISABLE EXT_ENC_CS_GPIO_Port->BSRR = EXT_ENC_CS_Pin        		
 
-/**
-  * @brief  Handle t.
-  **/
+FOC_INLINE float Encoder_GetEleVel(Encoder_TypeDef *Encoder)
+{
+	return Encoder->vel_elec;
+}
+
+FOC_INLINE float Encoder_GetMecVel(Encoder_TypeDef *Encoder)
+{
+	return Encoder->vel_mech;
+}
+
+FOC_INLINE float Encoder_GetElePhase(Encoder_TypeDef *Encoder)
+{
+	return Encoder->theta_elec;
+}
+
+FOC_INLINE float Encoder_GetMecPos(Encoder_TypeDef *Encoder)
+{
+	return Encoder->theta_mech;
+}
+
+FOC_INLINE float Encoder_GetCountInCPR_Ratio(Encoder_TypeDef *Encoder)
+{
+	return (float)Encoder->count_in_cpr * Encoder->one_by_cpr;
+}
+
+FOC_INLINE Encoder_TypeDef *Encoder_GetPrimary(Encoder_TypeDef *onboard_enc, Encoder_TypeDef *external_enc)
+{
+	if(onboard_enc != NULL && onboard_enc->enable == ENCODER_ENABLE)
+		return onboard_enc;
+	if(external_enc != NULL && external_enc->enable == ENCODER_ENABLE)
+		return external_enc;
+	return NULL;
+}
+
 void Encoder_ParamInit(Encoder_TypeDef *Encoder);
+void Encoder_SyncPosErrorWindow(MotorControl_TypeDef *MotorControl, Encoder_TypeDef *onboard_enc, Encoder_TypeDef *external_enc);
 
 uint16_t ReadTLE5012B_Raw(Encoder_Source source);
 uint16_t ReadMT6816_Raw(Encoder_Source source);
 uint16_t ReadMT6701_Raw(Encoder_Source source);
 uint16_t ReadSPIEncoder_Raw(Encoder_TypeDef *Encoder);
 
-/**
-  * @brief  Handle e.
-  **/
-void Encoder_Update(MotorControl_TypeDef *MotorControl, Encoder_TypeDef *Encoder);
-float Encoder_GetEleVel(Encoder_TypeDef *Encoder);
-float Encoder_GetMecVel(Encoder_TypeDef *Encoder);
-float Encoder_GetElePhase(Encoder_TypeDef *Encoder);
-float Encoder_GetMecPos(Encoder_TypeDef *Encoder);
-float Encoder_GetCountInCPR_Ratio(Encoder_TypeDef *Encoder);
+void Encoder_Update(MotorControl_TypeDef *MotorControl, Encoder_TypeDef *Encoder, bool is_primary);
 
-/**
-  * @brief  Handle t.
-  **/
 void Encoder_ChangeDetect(Encoder_TypeDef *Encoder1, Encoder_TypeDef *Encoder2);
 
 void Task_Set_ZeroPosition(MotorControl_TypeDef *MotorControl, Encoder_TypeDef *Encoder);
 
-void Sensored_StateUpdate(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, Encoder_TypeDef *OnBoard_Encoder, Encoder_TypeDef *External_Encoder);
+void Sensored_StateUpdate(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, Encoder_TypeDef *onboard_enc, Encoder_TypeDef *external_enc, Encoder_TypeDef *primary_enc);
 
 #endif

@@ -148,6 +148,12 @@ static VL_Status_TypeDef VL_WriteParam(uint16_t param_id, float value)
 			if(int_value != Motor_Disable && int_value != Current_Mode && int_value != Speed_Mode && int_value != Position_Mode &&
 			   int_value != Calib_Motor_R_L_Flux && int_value != Calib_EncoderOffset && int_value != Set_ZeroPosition &&
 			   int_value != Save_Param && int_value != Clear_Error) return VL_STATUS_OUT_OF_RANGE;
+			if((int_value == Calib_EncoderOffset || int_value == Position_Mode || int_value == Set_ZeroPosition) &&
+			   (MotorControl.isUseSensorless || Encoder_GetPrimary(&OnBoard_Encoder, &External_Encoder) == NULL))
+				return VL_STATUS_WRITE_DENIED;
+			if((int_value == Current_Mode || int_value == Speed_Mode) &&
+			   (!MotorControl.isUseSensorless && Encoder_GetPrimary(&OnBoard_Encoder, &External_Encoder) == NULL))
+				return VL_STATUS_WRITE_DENIED;
 			if(int_value == Set_ZeroPosition || int_value == Save_Param) {
 				if(MotorControl.ModeNow != Motor_Disable || MotorControl.ErrorNow != No_Error) return VL_STATUS_BUSY;
 				Set_ModeNow((ModeNow_TypeDef)int_value); return VL_STATUS_OK;
@@ -171,6 +177,7 @@ static VL_Status_TypeDef VL_WriteParam(uint16_t param_id, float value)
 			if(VL_IsRunningMode()) return VL_STATUS_BUSY;
 			if(!VL_ToInt(value,&int_value) || (int_value!=0 && int_value!=1)) return VL_STATUS_OUT_OF_RANGE;
 			if(param_id==VL_PARAM_ON_BOARD_ENCODER_ENABLE) OnBoard_Encoder.enable=(Encoder_Enable)int_value; else External_Encoder.enable=(Encoder_Enable)int_value;
+			Encoder_SyncPosErrorWindow(&MotorControl, &OnBoard_Encoder, &External_Encoder);
 			return VL_STATUS_OK;
 		case VL_PARAM_ON_BOARD_ENCODER_TYPE: return VL_STATUS_WRITE_DENIED;
 		case VL_PARAM_EXTERNAL_ENCODER_TYPE:
@@ -194,18 +201,26 @@ static VL_Status_TypeDef VL_WriteParam(uint16_t param_id, float value)
 		case VL_PARAM_MOTOR_CONTROL_IS_USE_SENSORLESS: case VL_PARAM_MOTOR_CONTROL_IS_USE_CURRENT_DECOUPLING:
 		case VL_PARAM_MOTOR_CONTROL_IS_USE_MTPA_FW: case VL_PARAM_MOTOR_CONTROL_IS_USE_SPEED_RAMP:
 			if(!VL_ToInt(value,&int_value) || (int_value!=0 && int_value!=1)) return VL_STATUS_OUT_OF_RANGE;
-			if(param_id==VL_PARAM_MOTOR_CONTROL_IS_USE_SENSORLESS) MotorControl.isUseSensorless=(int_value!=0);
+			if(param_id==VL_PARAM_MOTOR_CONTROL_IS_USE_SENSORLESS)
+			{
+				if(VL_IsRunningMode() || MotorControl.ModeNow == Calib_EncoderOffset) return VL_STATUS_BUSY;
+				if(int_value != 0 && MotorControl.isUseMTPA_FW) return VL_STATUS_WRITE_DENIED;
+				MotorControl.isUseSensorless=(int_value!=0);
+			}
 			else if(param_id==VL_PARAM_MOTOR_CONTROL_IS_USE_CURRENT_DECOUPLING) MotorControl.isUseCurrentDecoupling=(int_value!=0);
-			else if(param_id==VL_PARAM_MOTOR_CONTROL_IS_USE_MTPA_FW) MotorControl.isUseMTPA_FW=(int_value!=0);
+			else if(param_id==VL_PARAM_MOTOR_CONTROL_IS_USE_MTPA_FW)
+			{
+				/*toggling mid-run steps id_ref; the disable path resets the allocator*/
+				if(VL_IsRunningMode()) return VL_STATUS_BUSY;
+				if(int_value != 0 && MotorControl.isUseSensorless) return VL_STATUS_WRITE_DENIED;
+				MotorControl.isUseMTPA_FW=(int_value!=0);
+			}
 			else MotorControl.isUseSpeedRamp=(int_value!=0); return VL_STATUS_OK;
 		case VL_PARAM_MOTOR_CONTROL_CALIB_CURRENT: if(value<1 || value>30) return VL_STATUS_OUT_OF_RANGE; MotorControl.calib_current=value; return VL_STATUS_OK;
 		case VL_PARAM_MOTOR_LIMIT_MAX_PHASE_RESISTANCE: if(value<200 || value>5000) return VL_STATUS_OUT_OF_RANGE; MotorLimit.max_phase_resistance=value*0.001f; return VL_STATUS_OK;
-		case VL_PARAM_MOTOR_LIMIT_MAX_PHASE_INDUCTANCE: if(value<1 || value>10) return VL_STATUS_OUT_OF_RANGE; MotorLimit.max_phase_inductance=value*0.001f; return VL_STATUS_OK;
+		case VL_PARAM_MOTOR_LIMIT_MAX_PHASE_INDUCTANCE: if(value<1000 || value>10000) return VL_STATUS_OUT_OF_RANGE; MotorLimit.max_phase_inductance=value*0.000001f; return VL_STATUS_OK;
 		case VL_PARAM_MOTOR_LIMIT_MAX_CALIB_DUTY: if(value<0.1f || value>0.5f) return VL_STATUS_OUT_OF_RANGE; MotorLimit.max_calib_duty=value; return VL_STATUS_OK;
-		case VL_PARAM_MOTOR_CONTROL_A_OFFSET: case VL_PARAM_MOTOR_CONTROL_B_OFFSET: case VL_PARAM_MOTOR_CONTROL_C_OFFSET:
-			if(value<0 || value>4095) return VL_STATUS_OUT_OF_RANGE;
-			if(param_id==VL_PARAM_MOTOR_CONTROL_A_OFFSET) MotorControl.A_Offset=value; else if(param_id==VL_PARAM_MOTOR_CONTROL_B_OFFSET) MotorControl.B_Offset=value; else MotorControl.C_Offset=value; return VL_STATUS_OK;
-		case VL_PARAM_MOTOR_CONTROL_CURRENT_OUTPUT_LIMIT: if(value<0.1f || value>50) return VL_STATUS_OUT_OF_RANGE; MotorControl.current_output_limit=value; return VL_STATUS_OK;
+		case VL_PARAM_MOTOR_CONTROL_CURRENT_OUTPUT_LIMIT: if(value<0.1f || value>40) return VL_STATUS_OUT_OF_RANGE; MotorControl.current_output_limit=value; return VL_STATUS_OK;
 		case VL_PARAM_MOTOR_LIMIT_MAX_PHASE_CURRENT: if(value<5 || value>75) return VL_STATUS_OUT_OF_RANGE; MotorLimit.max_phase_current=value; return VL_STATUS_OK;
 		case VL_PARAM_MOTOR_LIMIT_MIN_VBUS: if(value<10 || value>16) return VL_STATUS_OUT_OF_RANGE; MotorLimit.min_vbus=value; return VL_STATUS_OK;
 		case VL_PARAM_MOTOR_LIMIT_MAX_VBUS: if(value<40 || value>50) return VL_STATUS_OUT_OF_RANGE; MotorLimit.max_vbus=value; return VL_STATUS_OK;
@@ -221,9 +236,9 @@ static VL_Status_TypeDef VL_WriteParam(uint16_t param_id, float value)
 			if(!VL_ToInt(value,&int_value) || (int_value!=0 && (int_value<50 || int_value>1000))) return VL_STATUS_OUT_OF_RANGE; MotorLimit.can_hb_timeout=(uint32_t)int_value; return VL_STATUS_OK;
 		case VL_PARAM_MOTOR_CONTROL_IQ_REF: if(fast_abs(value)>MotorLimit.max_phase_current) return VL_STATUS_OUT_OF_RANGE; MotorControl.is_ref=value; return VL_STATUS_OK;
 		case VL_PARAM_MOTOR_CONTROL_IS_REF: if(value < -40.0f || value > 40.0f || fast_abs(value)>MotorLimit.max_phase_current) return VL_STATUS_OUT_OF_RANGE; MotorControl.is_ref=value; return VL_STATUS_OK;
-		case VL_PARAM_MOTOR_CONTROL_FW_MARGIN: if(value<0.80f || value>0.98f) return VL_STATUS_OUT_OF_RANGE; MotorControl.fw_margin=value; return VL_STATUS_OK;
-		case VL_PARAM_MOTOR_CONTROL_FW_RS_MARGIN: if(value<0.0f || value>5.0f) return VL_STATUS_OUT_OF_RANGE; MotorControl.fw_rs_margin=value; return VL_STATUS_OK;
+		case VL_PARAM_MOTOR_CONTROL_FW_MARGIN: if(value<0.80f || value>0.93f) return VL_STATUS_OUT_OF_RANGE; MotorControl.fw_margin=value; return VL_STATUS_OK;
 		case VL_PARAM_MOTOR_CONTROL_FW_BW: if(value<1.0f || value>100.0f) return VL_STATUS_OUT_OF_RANGE; MotorControl.fw_bw=value; return VL_STATUS_OK;
+		case VL_PARAM_MOTOR_CONTROL_FW_MAX_CURRENT: if(value<0.0f || value>40.0f) return VL_STATUS_OUT_OF_RANGE; MotorControl.fw_max_current=value; return VL_STATUS_OK;
 		/*sensorless low-speed chain: sl_if_speed is stored as electrical
 		  angular speed (rad/s) while the host works in mechanical Turns/s, so
 		  only this one needs the 2*pi*pole_pairs conversion; the three times
@@ -231,13 +246,13 @@ static VL_Status_TypeDef VL_WriteParam(uint16_t param_id, float value)
 		case VL_PARAM_MOTOR_CONTROL_SL_IF_SPEED:
 		{
 			float turns_to_elec = _2PI * (float)MotorControl.motor_pole_pairs;
-			if(value<5.0f || value>20.0f) return VL_STATUS_OUT_OF_RANGE;
+			if(value<0.5f || value>30.0f) return VL_STATUS_OUT_OF_RANGE;
 			MotorControl.sl_if_speed=value*turns_to_elec; return VL_STATUS_OK;
 		}
 		case VL_PARAM_MOTOR_CONTROL_SL_IF_LOCK: if(value<0.0f || value>1.0f) return VL_STATUS_OUT_OF_RANGE; MotorControl.sl_if_lock=value; return VL_STATUS_OK;
 		case VL_PARAM_MOTOR_CONTROL_SL_IF_RAMP: if(value<0.01f || value>10.0f) return VL_STATUS_OUT_OF_RANGE; MotorControl.sl_if_ramp=value; return VL_STATUS_OK;
 		case VL_PARAM_MOTOR_CONTROL_SL_REDRAG_HYST: if(value<0.0f || value>2.0f) return VL_STATUS_OUT_OF_RANGE; MotorControl.sl_redrag_hyst=value; return VL_STATUS_OK;
-		case VL_PARAM_MOTOR_CONTROL_SPEED_REF: if(fast_abs(value)>MotorLimit.max_speed/_2PI) return VL_STATUS_OUT_OF_RANGE; MotorControl.speed_ref=value*_2PI; return VL_STATUS_OK;
+		case VL_PARAM_MOTOR_CONTROL_SPEED_REF: if(fast_abs(value)>MotorLimit.max_speed*ONE_BY_2PI) return VL_STATUS_OUT_OF_RANGE; MotorControl.speed_ref=value*_2PI; return VL_STATUS_OK;
 		case VL_PARAM_MOTOR_CONTROL_POS_REF: MotorControl.pos_ref=value*_2PI; MotorControl.posTrajUpdated=true; return VL_STATUS_OK;
 		case VL_PARAM_MOTOR_CONTROL_ID_KP: MotorControl.id_Kp=value; return VL_STATUS_OK;
 		case VL_PARAM_MOTOR_CONTROL_ID_KI: MotorControl.id_Ki=value; return VL_STATUS_OK;
@@ -253,10 +268,16 @@ static VL_Status_TypeDef VL_WriteParam(uint16_t param_id, float value)
 		case VL_PARAM_MOTOR_CONTROL_POS_ACC: if(value<0 || value>200) return VL_STATUS_OUT_OF_RANGE; MotorControl.pos_Acc=value*_2PI; return VL_STATUS_OK;
 		case VL_PARAM_MOTOR_CONTROL_POS_DEC: if(value<0 || value>200) return VL_STATUS_OUT_OF_RANGE; MotorControl.pos_Dec=value*_2PI; return VL_STATUS_OK;
 		case VL_PARAM_EXTERNAL_ENCODER_ZERO_COUNT:
+		{
+			Encoder_TypeDef *primary_enc = Encoder_GetPrimary(&OnBoard_Encoder, &External_Encoder);
 			if(VL_IsRunningMode()) return VL_STATUS_BUSY;
-			if(External_Encoder.one_by_cpr<=0 || External_Encoder.cpr<=0) return VL_STATUS_OUT_OF_RANGE;
-			int_value=(int32_t)(value/External_Encoder.one_by_cpr + ((value>=0)?0.5f:-0.5f));
-			if(int_value < -External_Encoder.cpr || int_value > External_Encoder.cpr) return VL_STATUS_OUT_OF_RANGE; External_Encoder.zero_count=int_value; return VL_STATUS_OK;
+			if(primary_enc == NULL) return VL_STATUS_WRITE_DENIED;
+			if(primary_enc->one_by_cpr<=0 || primary_enc->cpr<=0) return VL_STATUS_OUT_OF_RANGE;
+			int_value=(int32_t)(value/primary_enc->one_by_cpr + ((value>=0)?0.5f:-0.5f));
+			if(int_value < -primary_enc->cpr || int_value > primary_enc->cpr) return VL_STATUS_OUT_OF_RANGE;
+			primary_enc->zero_count=int_value;
+			return VL_STATUS_OK;
+		}
 		/*closed-loop bandwidth sweep configuration; kept in RAM, so it may be
 		  prepared while the motor is already running*/
 		case VL_PARAM_ANALYSIS_IQ_REF_DC:
@@ -266,10 +287,10 @@ static VL_Status_TypeDef VL_WriteParam(uint16_t param_id, float value)
 			if(value < 0.0f || value > 5.0f) return VL_STATUS_OUT_OF_RANGE;
 			Sweep.iq_amp = value; return VL_STATUS_OK;
 		case VL_PARAM_ANALYSIS_SPEED_REF_DC:
-			if(fast_abs(value) > MotorLimit.max_speed/_2PI) return VL_STATUS_OUT_OF_RANGE;
+			if(fast_abs(value) > MotorLimit.max_speed*ONE_BY_2PI) return VL_STATUS_OUT_OF_RANGE;
 			Sweep.spd_dc = value*_2PI; return VL_STATUS_OK;
 		case VL_PARAM_ANALYSIS_SPEED_REF_SIN:
-			if(value < 0.0f || value > MotorLimit.max_speed/_2PI) return VL_STATUS_OUT_OF_RANGE;
+			if(value < 0.0f || value > MotorLimit.max_speed*ONE_BY_2PI) return VL_STATUS_OUT_OF_RANGE;
 			Sweep.spd_amp = value*_2PI; return VL_STATUS_OK;
 		case VL_PARAM_ANALYSIS_CURRENT_F_START:
 			if(value < 1.0f || value > 1000.0f) return VL_STATUS_OUT_OF_RANGE;
@@ -330,17 +351,14 @@ static VL_Status_TypeDef VL_ReadParam(uint16_t param_id, float *value)
 		case VL_PARAM_MOTOR_CONTROL_IS_USE_SENSORLESS: *value=MotorControl.isUseSensorless?1.0f:0.0f; return VL_STATUS_OK;
 		case VL_PARAM_MOTOR_CONTROL_CALIB_CURRENT: *value=MotorControl.calib_current; return VL_STATUS_OK;
 		case VL_PARAM_MOTOR_LIMIT_MAX_PHASE_RESISTANCE: *value=MotorLimit.max_phase_resistance*1000.0f; return VL_STATUS_OK;
-		case VL_PARAM_MOTOR_LIMIT_MAX_PHASE_INDUCTANCE: *value=MotorLimit.max_phase_inductance*1000.0f; return VL_STATUS_OK;
+		case VL_PARAM_MOTOR_LIMIT_MAX_PHASE_INDUCTANCE: *value=MotorLimit.max_phase_inductance*1000000.0f; return VL_STATUS_OK;
 		case VL_PARAM_MOTOR_LIMIT_MAX_CALIB_DUTY: *value=MotorLimit.max_calib_duty; return VL_STATUS_OK;
-		case VL_PARAM_MOTOR_CONTROL_A_OFFSET: *value=MotorControl.A_Offset; return VL_STATUS_OK;
-		case VL_PARAM_MOTOR_CONTROL_B_OFFSET: *value=MotorControl.B_Offset; return VL_STATUS_OK;
-		case VL_PARAM_MOTOR_CONTROL_C_OFFSET: *value=MotorControl.C_Offset; return VL_STATUS_OK;
 		case VL_PARAM_MOTOR_CONTROL_CURRENT_OUTPUT_LIMIT: *value=MotorControl.current_output_limit; return VL_STATUS_OK;
 		case VL_PARAM_MOTOR_LIMIT_MAX_PHASE_CURRENT: *value=MotorLimit.max_phase_current; return VL_STATUS_OK;
 		case VL_PARAM_MOTOR_LIMIT_MIN_VBUS: *value=MotorLimit.min_vbus; return VL_STATUS_OK;
 		case VL_PARAM_MOTOR_LIMIT_MAX_VBUS: *value=MotorLimit.max_vbus; return VL_STATUS_OK;
-		case VL_PARAM_MOTOR_CONTROL_SPEED_OUTPUT_LIMIT: *value=MotorControl.speed_output_limit/_2PI; return VL_STATUS_OK;
-		case VL_PARAM_MOTOR_LIMIT_MAX_SPEED: *value=MotorLimit.max_speed/_2PI; return VL_STATUS_OK;
+		case VL_PARAM_MOTOR_CONTROL_SPEED_OUTPUT_LIMIT: *value=MotorControl.speed_output_limit*ONE_BY_2PI; return VL_STATUS_OK;
+		case VL_PARAM_MOTOR_LIMIT_MAX_SPEED: *value=MotorLimit.max_speed*ONE_BY_2PI; return VL_STATUS_OK;
 		case VL_PARAM_MOTOR_LIMIT_MAX_TEMP: *value=MotorLimit.max_temp; return VL_STATUS_OK;
 		case VL_PARAM_CANMSG_NODE_ID: *value=(float)CANMsg.node_id; return VL_STATUS_OK;
 		case VL_PARAM_CANMSG_BAUDRATE: *value=(float)CANMsg.baudrate; return VL_STATUS_OK;
@@ -353,22 +371,28 @@ static VL_Status_TypeDef VL_ReadParam(uint16_t param_id, float *value)
 		case VL_PARAM_MOTOR_CONTROL_IQ_KP: *value=MotorControl.iq_Kp; return VL_STATUS_OK;
 		case VL_PARAM_MOTOR_CONTROL_IQ_KI: *value=MotorControl.iq_Ki; return VL_STATUS_OK;
 		case VL_PARAM_MOTOR_CONTROL_CURRENT_BANDWIDTH: *value=MotorControl.current_bandwidth; return VL_STATUS_OK;
-		case VL_PARAM_MOTOR_CONTROL_SPEED_REF: *value=MotorControl.speed_ref/_2PI; return VL_STATUS_OK;
+		case VL_PARAM_MOTOR_CONTROL_SPEED_REF: *value=MotorControl.speed_ref*ONE_BY_2PI; return VL_STATUS_OK;
 		case VL_PARAM_MOTOR_CONTROL_SPEED_KP: *value=MotorControl.speed_Kp; return VL_STATUS_OK;
 		case VL_PARAM_MOTOR_CONTROL_SPEED_KI: *value=MotorControl.speed_Ki; return VL_STATUS_OK;
 		case VL_PARAM_MOTOR_CONTROL_IS_USE_SPEED_RAMP: *value=MotorControl.isUseSpeedRamp?1.0f:0.0f; return VL_STATUS_OK;
-		case VL_PARAM_MOTOR_CONTROL_SPEED_ACC: *value=MotorControl.speed_Acc/_2PI; return VL_STATUS_OK;
-		case VL_PARAM_MOTOR_CONTROL_SPEED_DEC: *value=MotorControl.speed_Dec/_2PI; return VL_STATUS_OK;
-		case VL_PARAM_MOTOR_CONTROL_POS_REF: *value=MotorControl.pos_ref/_2PI; return VL_STATUS_OK;
-		case VL_PARAM_EXTERNAL_ENCODER_ZERO_COUNT: *value=(float)External_Encoder.zero_count*External_Encoder.one_by_cpr; return VL_STATUS_OK;
+		case VL_PARAM_MOTOR_CONTROL_SPEED_ACC: *value=MotorControl.speed_Acc*ONE_BY_2PI; return VL_STATUS_OK;
+		case VL_PARAM_MOTOR_CONTROL_SPEED_DEC: *value=MotorControl.speed_Dec*ONE_BY_2PI; return VL_STATUS_OK;
+		case VL_PARAM_MOTOR_CONTROL_POS_REF: *value=MotorControl.pos_ref*ONE_BY_2PI; return VL_STATUS_OK;
+		case VL_PARAM_EXTERNAL_ENCODER_ZERO_COUNT:
+		{
+			Encoder_TypeDef *primary_enc = Encoder_GetPrimary(&OnBoard_Encoder, &External_Encoder);
+			if(primary_enc == NULL) primary_enc = &External_Encoder;
+			*value=(float)primary_enc->zero_count*primary_enc->one_by_cpr;
+			return VL_STATUS_OK;
+		}
 		case VL_PARAM_MOTOR_CONTROL_POS_KP: *value=MotorControl.pos_Kp; return VL_STATUS_OK;
 		case VL_PARAM_MOTOR_CONTROL_POS_KD: *value=MotorControl.pos_Kd; return VL_STATUS_OK;
-		case VL_PARAM_MOTOR_CONTROL_POS_ACC: *value=MotorControl.pos_Acc/_2PI; return VL_STATUS_OK;
-		case VL_PARAM_MOTOR_CONTROL_POS_DEC: *value=MotorControl.pos_Dec/_2PI; return VL_STATUS_OK;
+		case VL_PARAM_MOTOR_CONTROL_POS_ACC: *value=MotorControl.pos_Acc*ONE_BY_2PI; return VL_STATUS_OK;
+		case VL_PARAM_MOTOR_CONTROL_POS_DEC: *value=MotorControl.pos_Dec*ONE_BY_2PI; return VL_STATUS_OK;
 		case VL_PARAM_MOTOR_CONTROL_IS_REF: *value=MotorControl.is_ref; return VL_STATUS_OK;
 		case VL_PARAM_MOTOR_CONTROL_FW_MARGIN: *value=MotorControl.fw_margin; return VL_STATUS_OK;
-		case VL_PARAM_MOTOR_CONTROL_FW_RS_MARGIN: *value=MotorControl.fw_rs_margin; return VL_STATUS_OK;
 		case VL_PARAM_MOTOR_CONTROL_FW_BW: *value=MotorControl.fw_bw; return VL_STATUS_OK;
+		case VL_PARAM_MOTOR_CONTROL_FW_MAX_CURRENT: *value=MotorControl.fw_max_current; return VL_STATUS_OK;
 		case VL_PARAM_MOTOR_CONTROL_SL_IF_SPEED:
 		{
 			float turns_to_elec = _2PI * (float)MotorControl.motor_pole_pairs;
@@ -383,8 +407,8 @@ static VL_Status_TypeDef VL_ReadParam(uint16_t param_id, float *value)
 		case VL_PARAM_FW_IQ_LIM: *value=MTPA_FW.iq_lim; return VL_STATUS_OK;
 		case VL_PARAM_ANALYSIS_IQ_REF_DC: *value=Sweep.iq_dc; return VL_STATUS_OK;
 		case VL_PARAM_ANALYSIS_IQ_REF_SIN: *value=Sweep.iq_amp; return VL_STATUS_OK;
-		case VL_PARAM_ANALYSIS_SPEED_REF_DC: *value=Sweep.spd_dc/_2PI; return VL_STATUS_OK;
-		case VL_PARAM_ANALYSIS_SPEED_REF_SIN: *value=Sweep.spd_amp/_2PI; return VL_STATUS_OK;
+		case VL_PARAM_ANALYSIS_SPEED_REF_DC: *value=Sweep.spd_dc*ONE_BY_2PI; return VL_STATUS_OK;
+		case VL_PARAM_ANALYSIS_SPEED_REF_SIN: *value=Sweep.spd_amp*ONE_BY_2PI; return VL_STATUS_OK;
 		case VL_PARAM_ANALYSIS_CURRENT_F_START: *value=Sweep.cur_f_start; return VL_STATUS_OK;
 		case VL_PARAM_ANALYSIS_CURRENT_F_END: *value=Sweep.cur_f_end; return VL_STATUS_OK;
 		case VL_PARAM_ANALYSIS_CURRENT_POINTS: *value=(float)Sweep.cur_points; return VL_STATUS_OK;
@@ -397,6 +421,16 @@ static VL_Status_TypeDef VL_ReadParam(uint16_t param_id, float *value)
 		case VL_PARAM_ANALYSIS_SPEED_INTEG: *value=(float)Sweep.spd_integ; return VL_STATUS_OK;
 		default: *value=0.0f; return VL_STATUS_UNKNOWN_PARAM;
 	}
+}
+
+VL_Status_TypeDef VectorLink_ReadParameter(uint16_t param_id, float *value)
+{
+	return VL_ReadParam(param_id, value);
+}
+
+VL_Status_TypeDef VectorLink_WriteParameter(uint16_t param_id, float value)
+{
+	return VL_WriteParam(param_id, value);
 }
 
 /**

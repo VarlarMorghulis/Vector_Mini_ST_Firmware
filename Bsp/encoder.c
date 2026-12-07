@@ -6,11 +6,30 @@
 #include "utils.h"
 #include "foc_errhandle.h"
 
+extern MotorControl_TypeDef MotorControl;
 extern MotorLimit_TypeDef MotorLimit;
+extern Encoder_TypeDef OnBoard_Encoder, External_Encoder;
 
 #ifndef ENC_SPI_XFER_SPIN_MAX
 #define ENC_SPI_XFER_SPIN_MAX (340U)
 #endif
+
+/**
+	* @brief  Update position-loop arrival window when primary encoder CPR changes
+ **/
+void Encoder_SyncPosErrorWindow(MotorControl_TypeDef *mc, Encoder_TypeDef *onboard_enc, Encoder_TypeDef *external_enc)
+{
+	Encoder_TypeDef *primary_enc;
+
+	if(mc == NULL)
+		return;
+
+	primary_enc = Encoder_GetPrimary(onboard_enc, external_enc);
+	if(primary_enc == NULL)
+		primary_enc = external_enc;
+	if(primary_enc != NULL && primary_enc->one_by_cpr > 0.0f)
+		mc->pos_error_window = 4.0f * _2PI * primary_enc->one_by_cpr;
+}
 
 /**
 	* @brief  Init encoder parameters
@@ -29,12 +48,12 @@ void Encoder_ParamInit(Encoder_TypeDef *Encoder)
     Encoder->vel_elec            = 0;
     Encoder->interpolation       = 0;
 	int   encoder_pll_bw   	   		= 500;	/*rad/s, ODrive default; ki ~ bw^2 so a stiff PLL amplifies SPI noise*/
-    float bandwidth            		= fast_min(encoder_pll_bw, 0.25f * PWM_TIM_FREQ);
+    float bandwidth            		= fast_min((float)encoder_pll_bw, 0.25f * PWM_TIM_FREQ);
     Encoder->pll_kp         		= 2.0f * bandwidth;           
     Encoder->pll_ki         		= 0.25f * fast_sq(Encoder->pll_kp); 
     Encoder->snap_threshold 		= 0.5f * Current_Ts * Encoder->pll_ki;
 	
-	SPI_HandleTypeDef *enc_spi;
+	SPI_HandleTypeDef *enc_spi = NULL;
 	
 	if(Encoder->source == ON_BOARD)
 		enc_spi = &brd_enc_spi;
@@ -95,8 +114,8 @@ void Encoder_ParamInit(Encoder_TypeDef *Encoder)
 	{
 		Error_Handler();
 	}
-	
 
+	Encoder_SyncPosErrorWindow(&MotorControl, &OnBoard_Encoder, &External_Encoder);
 }
 
 /**
@@ -123,7 +142,7 @@ static void SPI2_MOSI_Restore_AF(void)
   * @brief  SPI register-level transmit/receive one 16-bit word
   * @param  SPIx: SPI peripheral (SPI1 or SPI2)
   * @param  tx_data: 16-bit data to transmit
-  * @retval 16-bit received data
+  * @retval true if 16-bit word exchanged without timeout
   */
 static bool SPI_Reg_TxRx16(SPI_TypeDef *SPIx, uint16_t tx_data, uint16_t *rx_data)
 {
@@ -183,26 +202,9 @@ static bool SPI_Reg_TxRx16(SPI_TypeDef *SPIx, uint16_t tx_data, uint16_t *rx_dat
  **/
 static bool ReadTLE5012B_Checked(Encoder_Source source, uint16_t *angle)
 {
-	uint16_t data_t[2] = {0x8021, 0x0000};
+	uint16_t data_t[2] = {0x8021U, 0x0000U};
 	uint16_t data_r[2] = {0U, 0U};
 	bool ok = false;
-
-	// /*HAL method, less efficient*/
-	// if(source == ON_BOARD)
-	// {
-	// 	BRD_ENC_CS_ENABLE;
-	// 	HAL_SPI_Transmit(&brd_enc_spi, (uint8_t *)&data_t[0], 1, 10);
-	// 	SPI2_MOSI_HiZ();
-	// 	HAL_SPI_Receive(&brd_enc_spi, (uint8_t *)&data_r[1], 1, 10);
-	// 	SPI2_MOSI_Restore_AF();
-	// 	BRD_ENC_CS_DISABLE;
-	// }
-	// else if(source == EXTERNAL)
-	// {
-	// 	EXT_ENC_CS_ENABLE;
-	// 	HAL_SPI_TransmitReceive(&ext_enc_spi, (uint8_t *)data_t, (uint8_t *)data_r, 2, 10);
-	// 	EXT_ENC_CS_DISABLE;
-	// }
 
 	/* Register-level SPI, faster */
 	if(source == ON_BOARD)
@@ -232,7 +234,7 @@ static bool ReadTLE5012B_Checked(Encoder_Source source, uint16_t *angle)
 	}
 
 	if(ok && angle != NULL)
-		*angle = (data_r[1] & 0x7FFF);
+		*angle = (data_r[1] & 0x7FFFU);
 	return ok;
 }
 
@@ -244,73 +246,52 @@ uint16_t ReadTLE5012B_Raw(Encoder_Source source)
 }
 
 /**
-	* @brief  Read raw data of MT6816 encoder
-    * @retval Raw data of mechanical angle (0-16383)
+	* @brief  Read raw data of MT6816 encoder (single attempt, XOR-fold even parity)
+    * @retval true if valid mechanical angle (0-16383) read
  **/
 static bool ReadMT6816_Checked(Encoder_Source source, uint16_t *angle)
 {
-	uint16_t sample_data = 0U;
-
-	uint8_t pc_flag = 0U;
-	
+	uint16_t sample_data;
+	uint16_t parity;
 	uint16_t data_t[2];
 	uint16_t data_r[2] = {0U, 0U};
-	uint8_t h_count;
-	
-	data_t[0] = (0x80 | 0x03) << 8;
-	data_t[1] = (0x80 | 0x04) << 8;
-	
-	for(uint8_t i = 0; i < 3; i++)
-	{
-		 /*HAL method, less efficient*/
-//		if(source == EXTERNAL)
-//		{
-//			EXT_ENC_CS_ENABLE;
-//		 	HAL_SPI_TransmitReceive(&ext_enc_spi, (uint8_t*)&data_t[0], (uint8_t*)&data_r[0], 1, 0x10);
-//		 	EXT_ENC_CS_DISABLE;
-//		 	EXT_ENC_CS_ENABLE;
-//		 	HAL_SPI_TransmitReceive(&ext_enc_spi, (uint8_t*)&data_t[1], (uint8_t*)&data_r[1], 1, 0x10);
-//		 	EXT_ENC_CS_DISABLE;
-//		}
 
-		/* Register-level SPI, faster */
-		if(source == EXTERNAL)
-		{
-			EXT_ENC_CS_ENABLE;
-			if(!SPI_Reg_TxRx16(EXT_ENC_SPI, data_t[0], &data_r[0]))
-			{
-				EXT_ENC_CS_DISABLE;
-				continue;
-			}
-			EXT_ENC_CS_DISABLE;
-			EXT_ENC_CS_ENABLE;
-			if(!SPI_Reg_TxRx16(EXT_ENC_SPI, data_t[1], &data_r[1]))
-			{
-				EXT_ENC_CS_DISABLE;
-				continue;
-			}
-			EXT_ENC_CS_DISABLE;
-		}
-		
-		sample_data = ((data_r[0] & 0x00FF) << 8) | (data_r[1] & 0x00FF);
-		h_count = 0;
-		
-		for(int j = 0; j < 16; j++)
-		{
-			if(sample_data & (0x0001 << j))
-				h_count++;
-		}
-		if(h_count & 0x01){
-			pc_flag = 0;
-		}
-		else{
-			pc_flag = 1;
-			break;
-		}
+	if(source != EXTERNAL)
+		return false;
+
+	data_t[0] = (0x80U | 0x03U) << 8;
+	data_t[1] = (0x80U | 0x04U) << 8;
+
+	/* Single non-retried read in ISR: on SPI or parity failure drop this sample
+	   and retain the PLL state, matching the quarter-turn glitch drop below. */
+	EXT_ENC_CS_ENABLE;
+	if(!SPI_Reg_TxRx16(EXT_ENC_SPI, data_t[0], &data_r[0]))
+	{
+		EXT_ENC_CS_DISABLE;
+		return false;
 	}
-	if(pc_flag && angle != NULL)
+	EXT_ENC_CS_DISABLE;
+
+	EXT_ENC_CS_ENABLE;
+	if(!SPI_Reg_TxRx16(EXT_ENC_SPI, data_t[1], &data_r[1]))
+	{
+		EXT_ENC_CS_DISABLE;
+		return false;
+	}
+	EXT_ENC_CS_DISABLE;
+
+	sample_data = (uint16_t)(((data_r[0] & 0x00FFU) << 8) | (data_r[1] & 0x00FFU));
+	parity = sample_data;
+	parity ^= parity >> 8;
+	parity ^= parity >> 4;
+	parity ^= parity >> 2;
+	parity ^= parity >> 1;
+	if((parity & 1U) != 0U)
+		return false;
+
+	if(angle != NULL)
 		*angle = sample_data >> 2;
-	return pc_flag != 0U;
+	return true;
 }
 
 uint16_t ReadMT6816_Raw(Encoder_Source source)
@@ -322,24 +303,13 @@ uint16_t ReadMT6816_Raw(Encoder_Source source)
 
 /**
 	* @brief  Read raw data of MT6701 encoder
-    * @param  Reg: Register address 
     * @retval Raw data of mechanical angle (0-16383)
  **/
 static bool ReadMT6701_Checked(Encoder_Source source, uint16_t *angle)
 {
-	uint16_t data_t;
+	uint16_t data_t = 0x0000U;
 	uint16_t data_r = 0U;
 	bool ok = false;
-	
-	data_t = 0x0000;
-	
-	// /*HAL method, less efficient*/
-	// if(source == EXTERNAL)
-	// {
-	// 	EXT_ENC_CS_ENABLE;
-	// 	HAL_SPI_TransmitReceive(&ext_enc_spi, (uint8_t *)&data_t, (uint8_t *)&data_r, 1, 10);
-	// 	EXT_ENC_CS_DISABLE;
-	// }
 
 	/* Register-level SPI, faster */
 	if(source == EXTERNAL)
@@ -348,9 +318,9 @@ static bool ReadMT6701_Checked(Encoder_Source source, uint16_t *angle)
 		ok = SPI_Reg_TxRx16(EXT_ENC_SPI, data_t, &data_r);
 		EXT_ENC_CS_DISABLE;
 	}
-	
+
 	if(ok && angle != NULL)
-		*angle = (data_r & 0xFFFC) >> 2;
+		*angle = (data_r & 0xFFFCU) >> 2;
 	return ok;
 }
 
@@ -394,17 +364,19 @@ uint16_t ReadSPIEncoder_Raw(Encoder_TypeDef *Encoder)
 	* @brief  Update encoder parameters
 			  get encoder count considering offset and linearization
 			  apply PLL to get a smooth speed profile
-    * @param  *MotorControl: MotorControl struct pointer
-	  @param  *Encoder: Encoder struct pointer
+    * @param  *mc: MotorControl struct pointer
+	* @param  *Encoder: Encoder struct pointer
+	* @param  is_primary: true when Encoder is the active primary encoder
  **/
-void Encoder_Update(MotorControl_TypeDef *MotorControl, Encoder_TypeDef *Encoder)
+void Encoder_Update(MotorControl_TypeDef *mc, Encoder_TypeDef *Encoder, bool is_primary)
 {
 	bool encoder_calibrating;
 	uint16_t raw_sample;
-	int off_bit;
-	int off_1;
-	int off_2;
-	int off_interp;
+	int cpr;
+	int cpr_mask;
+	int half_cpr;
+	float cpr_f;
+	float half_cpr_f;
 	int count;
 	int delta_count;
 
@@ -412,9 +384,13 @@ void Encoder_Update(MotorControl_TypeDef *MotorControl, Encoder_TypeDef *Encoder
 		return;
 	if(!ReadSPIEncoder_Checked(Encoder, &raw_sample))
 		return;
-	encoder_calibrating = (MotorControl->ModeNow == Calib_EncoderOffset);
+
+	cpr = Encoder->cpr;
+	cpr_mask = cpr - 1;
+	half_cpr = cpr >> 1;
+	encoder_calibrating = (mc->ModeNow == Calib_EncoderOffset) && is_primary;
 	if(Encoder->dir == -1)
-		raw_sample = (raw_sample == 0U) ? 0U : (uint16_t)(Encoder->cpr - raw_sample);
+		raw_sample = (raw_sample == 0U) ? 0U : (uint16_t)(cpr - (int)raw_sample);
 
 	if(encoder_calibrating)
 	{
@@ -425,30 +401,27 @@ void Encoder_Update(MotorControl_TypeDef *MotorControl, Encoder_TypeDef *Encoder
 	else
 	{
 		/*Linearization is calculated on the candidate sample before it is committed.*/
-		off_bit = Encoder->resolution - 7;
-		off_1 = Encoder->offset_lut[raw_sample >> off_bit];
-		off_2 = Encoder->offset_lut[((raw_sample >> off_bit) + 1U) % 128U];
-		off_interp = off_1
-				 + ((off_2 - off_1) * (raw_sample - ((raw_sample >> off_bit) << off_bit))
-				 >> off_bit);
+		uint32_t off_bit = (uint32_t)(Encoder->resolution - 7);
+		uint32_t lut_idx = (uint32_t)raw_sample >> off_bit;
+		uint32_t frac    = (uint32_t)raw_sample & ((1U << off_bit) - 1U);
+		int off_1        = Encoder->offset_lut[lut_idx & 0x7FU];
+		int off_2        = Encoder->offset_lut[(lut_idx + 1U) & 0x7FU];
+		int off_interp   = off_1 + (((off_2 - off_1) * (int)frac) >> off_bit);
 		count = (int)raw_sample - off_interp;
 	}
-	while(count >= Encoder->cpr)
-		count -= Encoder->cpr;
-	while(count < 0)
-		count += Encoder->cpr;
+	count &= cpr_mask;
 
 	delta_count = count - Encoder->count_in_cpr_prev;
-	while(delta_count > +(Encoder->cpr >> 1))
-		delta_count -= Encoder->cpr;
-	while(delta_count < -(Encoder->cpr >> 1))
-		delta_count += Encoder->cpr;
+	if(delta_count > half_cpr)
+		delta_count -= cpr;
+	else if(delta_count < -half_cpr)
+		delta_count += cpr;
 
 	/*glitch rejection: no real rotor moves a quarter turn within one control
 	period, so a bigger wrapped step means a corrupted SPI sample - drop it and
 	resync from the next sample instead of kicking the PLL velocity estimate*/
 	if(!encoder_calibrating &&
-	   (delta_count > (Encoder->cpr >> 2) || delta_count < -(Encoder->cpr >> 2)))
+	   (delta_count > (cpr >> 2) || delta_count < -(cpr >> 2)))
 	{
 		Encoder->count_in_cpr_prev = count;
 		return;
@@ -458,12 +431,12 @@ void Encoder_Update(MotorControl_TypeDef *MotorControl, Encoder_TypeDef *Encoder
 	Encoder->count_in_cpr = count;
 	Encoder->count_in_cpr_prev = count;
 
-	if(Encoder->raw == 0 || Encoder->raw == 1 || Encoder->raw == Encoder->cpr || Encoder->raw == Encoder->cpr - 1)
+	if(Encoder->raw == 0 || Encoder->raw == 1 || Encoder->raw == cpr || Encoder->raw == cpr - 1)
 	{
-		if(++ Encoder->disconnect_count >= 500)
+		if(++Encoder->disconnect_count >= 500)
 		{
-			if(MotorControl->ModeNow == Current_Mode ||
-  			   MotorControl->ModeNow == Speed_Mode)
+			if(mc->ModeNow == Current_Mode ||
+  			   mc->ModeNow == Speed_Mode)
 			{
 				Set_ErrorNow(Encoder_Error);
 			}
@@ -477,19 +450,23 @@ void Encoder_Update(MotorControl_TypeDef *MotorControl, Encoder_TypeDef *Encoder
 
     /* Add measured delta to encoder count */
     Encoder->shadow_count += delta_count;
-	
+
     /* Run vel PLL */
+    cpr_f = (float)cpr;
+    half_cpr_f = (float)half_cpr;
     Encoder->pos_cpr_counts += Current_Ts * Encoder->vel_estimate_counts;
-    float delta_pos_cpr_counts = (float) (Encoder->count_in_cpr - (int) Encoder->pos_cpr_counts);
-    while (delta_pos_cpr_counts > +(Encoder->cpr >> 1))
-        delta_pos_cpr_counts -= (float)Encoder->cpr;
-    while (delta_pos_cpr_counts < -(Encoder->cpr >> 1))
-        delta_pos_cpr_counts += (float)Encoder->cpr;
+    float delta_pos_cpr_counts = (float)(Encoder->count_in_cpr - (int)Encoder->pos_cpr_counts);
+    if (delta_pos_cpr_counts > half_cpr_f)
+        delta_pos_cpr_counts -= cpr_f;
+    else if (delta_pos_cpr_counts < -half_cpr_f)
+        delta_pos_cpr_counts += cpr_f;
+
     Encoder->pos_cpr_counts += Current_Ts * Encoder->pll_kp * delta_pos_cpr_counts;
-    while (Encoder->pos_cpr_counts > Encoder->cpr)
-        Encoder->pos_cpr_counts -= (float)Encoder->cpr;
-    while (Encoder->pos_cpr_counts < 0)
-        Encoder->pos_cpr_counts += (float)Encoder->cpr;
+    if (Encoder->pos_cpr_counts >= cpr_f)
+        Encoder->pos_cpr_counts -= cpr_f;
+    else if (Encoder->pos_cpr_counts < 0.0f)
+        Encoder->pos_cpr_counts += cpr_f;
+
     Encoder->vel_estimate_counts += Current_Ts * Encoder->pll_ki * delta_pos_cpr_counts;
 
     /* align delta-sigma on zero to prevent jitter */
@@ -522,82 +499,34 @@ void Encoder_Update(MotorControl_TypeDef *MotorControl, Encoder_TypeDef *Encoder
         /* don't allow interpolation indicated position outside of [enc, enc+1) */
         if (Encoder->interpolation > 1.0f)
             Encoder->interpolation = 1.0f;
-        if (Encoder->interpolation < 0.0f)
+        else if (Encoder->interpolation < 0.0f)
             Encoder->interpolation = 0.0f;
     }
-    float interpolated_enc = Encoder->count_in_cpr - Encoder->offset + Encoder->interpolation;
-    while (interpolated_enc > Encoder->cpr)
-        interpolated_enc -= Encoder->cpr;
-    while (interpolated_enc < 0)
-        interpolated_enc += Encoder->cpr;
+    int aligned_count = (Encoder->count_in_cpr - Encoder->offset) & cpr_mask;
+    float interpolated_enc = (float)aligned_count + Encoder->interpolation;
 
-    float shadow_count_f = (float)Encoder->shadow_count;
-    Encoder->turns          = shadow_count_f * Encoder->one_by_cpr;
-    float residual       = shadow_count_f - Encoder->turns * (float)Encoder->cpr - Encoder->zero_count;
-	
+    /* Split 64-bit shadow_count in integer domain via funnel shift (resolution is
+       14 or 15) to avoid both __aeabi_l2f and __aeabi_lasr helper calls */
+    int64_t zeroed_count = Encoder->shadow_count - (int64_t)Encoder->zero_count;
+    uint32_t shift       = (uint32_t)Encoder->resolution;
+    uint32_t zeroed_lo   = (uint32_t)zeroed_count;
+    uint32_t zeroed_hi   = (uint32_t)((uint64_t)zeroed_count >> 32U);
+    int32_t turns_i      = (int32_t)((zeroed_lo >> shift) | (zeroed_hi << (32U - shift)));
+    int32_t residual_i   = (int32_t)(zeroed_lo & (uint32_t)cpr_mask);
+    Encoder->turns       = (float)turns_i;
+
     /*outputs from encoder for controller*/
-    Encoder->pos = Encoder->turns + residual * Encoder->one_by_cpr;
+    Encoder->pos = Encoder->turns + (float)residual_i * Encoder->one_by_cpr;
     UTILS_LP_MOVING_AVG_APPROX(Encoder->vel, (Encoder->vel_estimate_counts * Encoder->one_by_cpr), 5);
 	
-	if(MotorControl->motor_pole_pairs <= 0 || MotorControl->motor_pole_pairs > 30)
+	if(mc->motor_pole_pairs <= 0 || mc->motor_pole_pairs > 30)
 		Set_ErrorNow(PolePairs_Error);
 
-    Encoder->theta_elec  = normalizeAngle((interpolated_enc * _2PI * MotorControl->motor_pole_pairs) * Encoder->one_by_cpr);
-    Encoder->vel_elec 	= Encoder->vel * _2PI * MotorControl->motor_pole_pairs;
-	
+    float pole_pairs_2pi = _2PI * (float)mc->motor_pole_pairs;
+    Encoder->theta_elec  = normalizeAngle((interpolated_enc * pole_pairs_2pi) * Encoder->one_by_cpr);
+    Encoder->vel_elec 	 = Encoder->vel * pole_pairs_2pi;
 	Encoder->theta_mech  = Encoder->pos * _2PI;
-	Encoder->vel_mech  	= Encoder->vel * _2PI;
-	
-}
-
-/**
-	* @brief  Get encoder electrical phase
-	* @param  *Encoder: encoder struct pointer
-	* @retval electrical phase
- **/
-float Encoder_GetElePhase(Encoder_TypeDef *Encoder)
-{
-	return Encoder->theta_elec;
-}
-
-/**
-	* @brief  Get encoder mechanical position
-	* @param  *Encoder: encoder struct pointer
-	* @retval mechanical position
- **/
-float Encoder_GetMecPos(Encoder_TypeDef *Encoder)
-{
-	return Encoder->theta_mech;
-}
-
-/**
-	* @brief  Get encoder electrical velocity
-	* @param  *Encoder: encoder struct pointer
-	* @retval electrical velocity
- **/
-float Encoder_GetEleVel(Encoder_TypeDef *Encoder)
-{
-	return Encoder->vel_elec;
-}
-
-/**
-	* @brief  Get encoder mechanical velocity
-	* @param  *Encoder: encoder struct pointer
-	* @retval mechanical velocity
- **/
-float Encoder_GetMecVel(Encoder_TypeDef *Encoder)
-{
-	return Encoder->vel_mech;
-}
-
-/**
-	* @brief  Get encoder count ratio in one CPR
-	* @param  *Encoder: encoder struct pointer
-	* @retval count ratio in one CPR
- **/
-float Encoder_GetCountInCPR_Ratio(Encoder_TypeDef *Encoder)
-{
-	return Encoder->count_in_cpr * Encoder->one_by_cpr;
+	Encoder->vel_mech  	 = Encoder->vel * _2PI;
 }
 
 /**
@@ -638,33 +567,50 @@ void Encoder_ChangeDetect(Encoder_TypeDef *Encoder1, Encoder_TypeDef *Encoder2)
 
 /**
 	* @brief  Set current encoder count as zero position
-	* @param  *MotorControl: MotorControl struct pointer
+	* @param  *mc: MotorControl struct pointer
 	* @param  *Encoder: encoder struct pointer
  **/
-void Task_Set_ZeroPosition(MotorControl_TypeDef *MotorControl, Encoder_TypeDef *Encoder)
+void Task_Set_ZeroPosition(MotorControl_TypeDef *mc, Encoder_TypeDef *Encoder)
 {
 	Encoder->zero_count = Encoder->count_in_cpr;
 	Encoder->shadow_count = Encoder->zero_count;
 	
-	MotorControl->posTrajUpdated = true;
+	mc->posTrajUpdated = true;
 	
-	MotorControl->ModeNow = Save_Param;
+	mc->ModeNow = Save_Param;
 }
 
-void Sensored_StateUpdate(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, Encoder_TypeDef *OnBoard_Encoder, Encoder_TypeDef *External_Encoder)
+void Sensored_StateUpdate(FOC_TypeDef *FOC_p, MotorControl_TypeDef *mc, Encoder_TypeDef *onboard_enc, Encoder_TypeDef *external_enc, Encoder_TypeDef *primary_enc)
 {
 	static int overspeed_count;
 
-	Encoder_Update(MotorControl, OnBoard_Encoder);
-	Encoder_Update(MotorControl, External_Encoder);
+	Encoder_Update(mc, onboard_enc, onboard_enc == primary_enc);
+	Encoder_Update(mc, external_enc, external_enc == primary_enc);
 
-	FOC->theta_e = Encoder_GetElePhase(External_Encoder);
-	FOC->theta_m = Encoder_GetMecPos(External_Encoder);
-	FOC->vel_e = Encoder_GetEleVel(External_Encoder);
-	FOC->vel_m = FOC->vel_e / (float)MotorControl->motor_pole_pairs;
+	if(primary_enc == NULL)
+	{
+		overspeed_count = 0;
+		if(mc->ModeNow == Current_Mode ||
+		   mc->ModeNow == Speed_Mode ||
+		   mc->ModeNow == Position_Mode ||
+		   mc->ModeNow == Calib_EncoderOffset)
+		{
+			Set_ErrorNow(Encoder_Error);
+		}
+		/*Keep WDATA/RDATA paired for CORDIC_Park_Transform in FOC20kHzIRQHandler*/
+		CORDIC_SinCos_StartNorm(FOC_p->theta_e);
+		return;
+	}
+
+	FOC_p->theta_e = Encoder_GetElePhase(primary_enc);
+	/*Window 2: pre-launch CORDIC on fresh theta_e while CPU finishes velocity & overspeed checks*/
+	CORDIC_SinCos_StartNorm(FOC_p->theta_e);
+	FOC_p->theta_m = Encoder_GetMecPos(primary_enc);
+	FOC_p->vel_e   = Encoder_GetEleVel(primary_enc);
+	FOC_p->vel_m   = Encoder_GetMecVel(primary_enc);
 
 	/*over speed protect, 200 counts = 10ms debounce at 20kHz*/
-	if(External_Encoder->vel_mech > MotorLimit.max_speed)
+	if(fast_abs(FOC_p->vel_m) > MotorLimit.max_speed)
 	{
 		if(++overspeed_count >= 200)
 		{
@@ -677,4 +623,3 @@ void Sensored_StateUpdate(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, 
 		overspeed_count = 0;
 	}
 }
-

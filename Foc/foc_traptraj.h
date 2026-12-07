@@ -3,6 +3,7 @@
 
 #include "main.h"
 #include <stdbool.h>
+#include "utils.h"
 
 typedef struct
 {
@@ -31,13 +32,24 @@ typedef struct
     bool profile_done;
 }Traj_TypeDef;
 
-/**
-  * @brief  Handle n.
-  **/
+extern Traj_TypeDef Traj;
+
 void TRAJ_plan(float position, float start_position, float start_velocity, float Vmax, float Amax, float Dmax);
 void TRAJ_eval(void);
-bool TRAJ_IsDone(void);
-float TRAJ_Get_Y(void);
-float TRAJ_Get_Yd(void);
+
+FOC_INLINE bool TRAJ_IsDone(void)
+{
+    return Traj.profile_done;
+}
+
+FOC_INLINE float TRAJ_Get_Y(void)
+{
+    return Traj.Y;
+}
+
+FOC_INLINE float TRAJ_Get_Yd(void)
+{
+    return Traj.Yd;
+}
 
 #endif

@@ -6,15 +6,14 @@
 extern MotorLimit_TypeDef MotorLimit;
 extern ModeNow_TypeDef ModeLast;
 
-#define POSITION_SETTLE_SPEED       (0.05f * _2PI) /* 0.05 mechanical Turns/s */
-#define POSITION_EXIT_WINDOW_FACTOR 4.0f
+#define POSITION_SETTLE_SPEED         (0.05f * _2PI) /* 0.05 mechanical Turns/s */
+#define POSITION_EXIT_WINDOW_FACTOR   4.0f
 #define POSITION_MIN_CORRECTION_SPEED (0.02f * _2PI) /* 0.02 mechanical Turns/s */
-#define POSITION_TARGET_SETTLE_CYCLES 400U /* 20 ms at the 20 kHz FOC loop */
+#define POSITION_TARGET_SETTLE_CYCLES 100U           /* 20 ms at the 5 kHz position loop */
 
 typedef struct
 {
-	int speedloop_count;
-	int positionloop_count;
+	uint8_t loop_phase;
 	float target;
 	float pending_target;
 	uint16_t target_settle_count;
@@ -23,8 +22,7 @@ typedef struct
 static void Position_Reset(PositionLoopState *state,
 	MotorControl_TypeDef *MotorControl, PID_TypeDef *PID)
 {
-	state->speedloop_count = 0;
-	state->positionloop_count = 0;
+	state->loop_phase = 0U;
 	state->target = MotorControl->pos_ref;
 	state->pending_target = MotorControl->pos_ref;
 	state->target_settle_count = POSITION_TARGET_SETTLE_CYCLES;
@@ -63,10 +61,11 @@ static void Position_UpdateReference(PositionLoopState *state,
 	FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, PID_TypeDef *PID)
 {
 	float target_error = state->target - FOC->theta_m;
+	float abs_target_error = fast_abs(target_error);
 	float exit_window = MotorControl->pos_error_window * POSITION_EXIT_WINDOW_FACTOR;
 
 	/*Only regenerate after an already reached target is disturbed.*/
-	if(MotorControl->isReachTargetPos && fast_abs(target_error) > exit_window)
+	if(MotorControl->isReachTargetPos && abs_target_error > exit_window)
 	{
 		MotorControl->isReachTargetPos = false;
 		MotorControl->posTrajUpdated = true;
@@ -97,6 +96,8 @@ static void Position_UpdateReference(PositionLoopState *state,
 	}
 
 	float pos_err = MotorControl->pos_Shadow - FOC->theta_m;
+	float abs_pos_err = fast_abs(pos_err);
+	float abs_speed_shadow = fast_abs(MotorControl->speed_Shadow);
 	float pos_p_output = MotorControl->pos_Kp * pos_err;
 	/*D acts on tracking error velocity, preserving the trajectory feed-forward.*/
 	float pos_d_output = MotorControl->pos_Kd *
@@ -106,8 +107,8 @@ static void Position_UpdateReference(PositionLoopState *state,
 		-MotorControl->speed_output_limit, MotorControl->speed_output_limit);
 
 	/*Keep enough return speed to overcome static friction outside the window.*/
-	if(fast_abs(MotorControl->speed_Shadow) < POSITION_SETTLE_SPEED &&
-	   fast_abs(pos_err) > MotorControl->pos_error_window &&
+	if(abs_speed_shadow < POSITION_SETTLE_SPEED &&
+	   abs_pos_err > MotorControl->pos_error_window &&
 	   fast_abs(PID->ref_value) < POSITION_MIN_CORRECTION_SPEED)
 	{
 		PID->ref_value = copy_sign(POSITION_MIN_CORRECTION_SPEED, pos_err);
@@ -115,8 +116,8 @@ static void Position_UpdateReference(PositionLoopState *state,
 
 	/*Crossing the position window alone does not mean arrival.*/
 	if(!MotorControl->posTrajUpdated &&
-	   fast_abs(MotorControl->speed_Shadow) <= POSITION_SETTLE_SPEED &&
-	   fast_abs(target_error) <= MotorControl->pos_error_window &&
+	   abs_speed_shadow <= POSITION_SETTLE_SPEED &&
+	   abs_target_error <= MotorControl->pos_error_window &&
 	   fast_abs(FOC->vel_m) <= POSITION_SETTLE_SPEED)
 	{
 		MotorControl->isReachTargetPos = true;
@@ -136,7 +137,7 @@ void Task_Current_Mode(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl)
 		Sweep_CurrentStep(FOC, MotorControl);
 
 	if(MotorControl->isUseMTPA_FW)
-		MTPA_FW_Update(FOC, MotorControl, MotorLimit.max_phase_current, Current_Ts);
+		MTPA_FW_Update(FOC, MotorControl, fast_abs(MotorControl->is_ref), Current_Ts);
 	else
 	{
 		MotorControl->id_ref = 0.0f;
@@ -156,6 +157,7 @@ void Task_Current_Mode(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl)
 void Task_Speed_Mode(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, PID_TypeDef *PID, Encoder_TypeDef *Encoder)
 {
 	static int speedloop_count;
+	(void)Encoder;
 	
 	if(++speedloop_count >= 2)
 	{
@@ -175,25 +177,35 @@ void Task_Speed_Mode(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, PID_T
 			}
 			else if(MotorControl->speed_ref < MotorControl->speed_Shadow)
 			{
-					MotorControl->speed_Shadow -= MotorControl->speed_Dec * Speed_Ts;
-					if(MotorControl->speed_Shadow < MotorControl->speed_ref)
-						MotorControl->speed_Shadow = MotorControl->speed_ref;
+				MotorControl->speed_Shadow -= MotorControl->speed_Dec * Speed_Ts;
+				if(MotorControl->speed_Shadow < MotorControl->speed_ref)
+					MotorControl->speed_Shadow = MotorControl->speed_ref;
 			}
 		}
 		else
 		{
 			MotorControl->speed_Shadow = MotorControl->speed_ref;
 		}
-		PID->Kp = MotorControl->speed_Kp;
-		PID->Ki = MotorControl->speed_Ki;
-		PID->fbk_value = FOC->vel_m;
-		/*Inject after the ramp block: overwriting speed_Shadow here keeps the
-		  ramp from low-passing the excitation and skewing the phase.*/
-		if(Sweep.active)
-			Sweep_SpeedStep(FOC, MotorControl);
-		PID->ref_value  = MotorControl->speed_Shadow;
-		
-		MotorControl->is_ref = Speed_PI_Ctrl(PID) * MotorControl->current_output_limit;
+		if(MotorControl->isUseSensorless && Sensorless.state == Sensorless_State_If)
+		{
+			PID->error     = 0.0f;
+			PID->error_sum = 0.0f;
+			PID->output    = 0.0f;
+			MotorControl->is_ref = Sensorless.if_ctrl.sign * Sensorless.if_ctrl.drag_current;
+		}
+		else
+		{
+			PID->Kp = MotorControl->speed_Kp;
+			PID->Ki = MotorControl->speed_Ki;
+			PID->fbk_value = FOC->vel_m;
+			/*Inject after the ramp block: overwriting speed_Shadow here keeps the
+			  ramp from low-passing the excitation and skewing the phase.*/
+			if(Sweep.active)
+				Sweep_SpeedStep(FOC, MotorControl);
+			PID->ref_value  = MotorControl->speed_Shadow;
+
+			MotorControl->is_ref = Speed_PI_Ctrl(PID) * MotorControl->current_output_limit;
+		}
 
 		speedloop_count = 0;
 	}
@@ -210,7 +222,7 @@ void Task_Speed_Mode(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, PID_T
 }
 
 /**
-	* @brief  Position mode control task
+	* @brief  Position mode control task (phase-staggered outer/middle loops)
 	* @param  *FOC: FOC struct pointer
 	* @param  *MotorControl: MotorControl struct pointer
 	* @param  *PID: PID struct pointer
@@ -219,27 +231,31 @@ void Task_Speed_Mode(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, PID_T
 void Task_Position_Mode(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, PID_TypeDef *PID, Encoder_TypeDef *Encoder)
 {
 	static PositionLoopState state;
+	uint8_t phase;
 	(void)Encoder;
 
 	if(ModeLast != Position_Mode)
 		Position_Reset(&state, MotorControl, PID);
 
-	Position_LatchTarget(&state, MotorControl);
+	phase = state.loop_phase;
+	state.loop_phase = (uint8_t)((phase + 1U) & 0x03U);
 
-	if(++state.positionloop_count >= 4)
+	if(phase == 0U)
 	{
+		/* 5 kHz position loop (every 4th ISR = 200 us): consumes current-cycle
+		   FOC->theta_m and FOC->vel_m to update PID->ref_value. */
+		Position_LatchTarget(&state, MotorControl);
 		Position_UpdateReference(&state, FOC, MotorControl, PID);
-		state.positionloop_count = 0;
 	}
-
-	if(++state.speedloop_count >= 2)
+	else if((phase & 0x01U) != 0U)
 	{
+		/* 10 kHz speed loop on odd phases (slots 1 and 3, spaced by 100 us):
+		   never collides with Position_UpdateReference / TRAJ_plan, consumes
+		   current-cycle FOC->vel_m, and feeds FOC_Current in the same ISR. */
 		PID->Kp = MotorControl->speed_Kp;
 		PID->Ki = MotorControl->speed_Ki;
 		PID->fbk_value = FOC->vel_m;
-		(void)Speed_PI_Ctrl(PID);
-		MotorControl->is_ref = PID->output * MotorControl->current_output_limit;
-		state.speedloop_count = 0;
+		MotorControl->is_ref = Speed_PI_Ctrl(PID) * MotorControl->current_output_limit;
 	}
 
 	if(MotorControl->isUseMTPA_FW)

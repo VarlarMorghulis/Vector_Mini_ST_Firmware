@@ -13,40 +13,56 @@ typedef enum
 	Sensorless_State_Flux
 }SensorlessState_TypeDef;
 
+typedef enum
+{
+	IF_Phase_Park = 0,
+	IF_Phase_Lock,
+	IF_Phase_Run,
+	IF_Phase_Hold
+}SensorlessIfPhase_TypeDef;
+
 typedef struct
 {
 	float Ualpha,Ubeta;
 	float Ialpha,Ibeta;
 
-	float sin,cos;
-
+	float flux_cached;
+	float flux_sq;
 	float gamma;
+	float lambda_est;
 
-	float y1_last,y2_last;
-	float etax1,etax2;
+	float i_alpha_last,i_beta_last;
 	float phi_err;
 	float x1_last,x2_last;
 	float x1,x2;
 	float theta_e,omega_e;
-	float theta_last,omega_last;
+	float pll_phase,pll_omega;
 }Fluxobserver_TypeDef;
 
 /*openloop I-F drag (VESC timer_update + m_phase_observer_override): frame
-  angle driven by a lock->ramp speed profile, amplitude follows |is_ref|,
-  flux observer state pinned to the drag angle for a bumpless handover*/
+  angle driven by a lock->ramp->hold speed profile, amplitude follows
+  drag_current in Speed_Mode or is_ref in Current_Mode, flux observer
+  seeded and converged during hold for a bumpless handover*/
 typedef struct
 {
+	SensorlessIfPhase_TypeDef phase;
 	float theta_e;				/*drag frame angle (elec rad)*/
 	float rate;					/*current profile rate (elec rad/s, omega-convention sign)*/
 	float timer;				/*profile time (s)*/
-	float sign;					/*drag direction, sign(is_ref) latched at entry*/
+	float sign;					/*drag direction (+1.0 or -1.0)*/
+	float drag_current;			/*unsigned drag current amplitude for Speed_Mode (A)*/
 }SensorlessIF_TypeDef;
 
 typedef struct
 {
 	SensorlessState_TypeDef state;
 	SensorlessIF_TypeDef if_ctrl;
+	float blend_err;			/*handover angle residual decayed to 0 over SL_BLEND_TIME (rad)*/
 	float redrag_timer;			/*time spent below the current-mapped re-drag speed (s)*/
+	int32_t pole_pairs_cached;
+	float inv_pole_pairs;
+	float ramp_cached;
+	float inv_sl_if_ramp;
 }Sensorless_TypeDef;
 
 /*module instances, defined in foc_task.c next to MotorControl/FOC/encoders*/
