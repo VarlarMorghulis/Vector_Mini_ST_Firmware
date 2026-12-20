@@ -5,6 +5,14 @@
 Sweep_TypeDef Sweep;
 
 extern MotorControl_TypeDef MotorControl;
+extern MotorLimit_TypeDef MotorLimit;
+
+static float Sweep_Limit(uint8_t mode)
+{
+	return mode == SWEEP_MODE_SPEED
+		? fast_min(MotorControl.speed_output_limit, MotorLimit.max_speed)
+		: fast_min(MotorControl.current_output_limit, MotorLimit.max_phase_current);
+}
 
 static Sweep_PointCallback Sweep_OnPoint;
 static Sweep_DoneCallback Sweep_OnDone;
@@ -29,7 +37,11 @@ static void Sweep_ResetAccumulator(void)
 	Sweep.period_count = 0U;
 	Sweep.acc_re = 0.0f;
 	Sweep.acc_im = 0.0f;
+	Sweep.acc_dc = 0.0f;
+	Sweep.acc_c = 0.0f;
+	Sweep.acc_s = 0.0f;
 	Sweep.sample_count = 0U;
+	Sweep.sat_flags = SWEEP_SAT_NONE;
 }
 
 /**
@@ -40,6 +52,8 @@ static void Sweep_ClearExcitation(void)
 	Sweep.active = false;
 	Sweep_ResetAccumulator();
 	MotorControl.is_ref = 0.0f;
+	MotorControl.id_ref = 0.0f;
+	MotorControl.iq_ref = 0.0f;
 	MotorControl.speed_Shadow = 0.0f;
 	__DMB();
 }
@@ -54,9 +68,11 @@ static void Sweep_FinishPoint(void)
 
 	if(Sweep.sample_count > 0U)
 	{
-		const float inv = 2.0f / (float)Sweep.sample_count;
-		re = Sweep.acc_re * inv;
-		im = Sweep.acc_im * inv;
+		const float inv_n = 1.0f / (float)Sweep.sample_count;
+		const float mean = Sweep.acc_dc * inv_n;
+		const float inv2 = 2.0f * inv_n;
+		re = (Sweep.acc_re - mean * Sweep.acc_c) * inv2;
+		im = (Sweep.acc_im - mean * Sweep.acc_s) * inv2;
 	}
 
 	if(Sweep_OnPoint != NULL)
@@ -66,7 +82,8 @@ static void Sweep_FinishPoint(void)
 					  Sweep.freq,
 					  re,
 					  im,
-					  Sweep.amp_ref);
+					  Sweep.amp_ref,
+					  Sweep.sat_flags);
 
 	Sweep.point_index++;
 	if(Sweep.point_index >= Sweep.point_count)
@@ -93,6 +110,12 @@ static void Sweep_Step(MotorControl_TypeDef *MotorControl, float fb)
 	float c;
 	float ref;
 
+	/* A limit may have been reduced since START. Do not clip a measured sine. */
+	if(fast_abs(Sweep.dc_ref) + Sweep.amp_ref > Sweep_Limit(Sweep.mode))
+	{
+		Sweep_Abort(SWEEP_DONE_FAULT);
+		return;
+	}
 	Sweep.phase += Sweep.phase_inc;
 	if(Sweep.phase >= _2PI)
 	{
@@ -101,11 +124,14 @@ static void Sweep_Step(MotorControl_TypeDef *MotorControl, float fb)
 	}
 
 	/*Close the point on an exact period boundary so the accumulation window
-	  always holds a whole number of excitation periods and no leakage occurs.*/
+	  always holds a whole number of excitation periods and no leakage occurs.
+	  If more points remain, fall through so the new point immediately writes
+	  its reference without a 1-step drop back to speed_ref.*/
 	if(Sweep.period_count >= (uint16_t)(Sweep.settle_periods + Sweep.integ_periods))
 	{
 		Sweep_FinishPoint();
-		return;
+		if(!Sweep.active)
+			return;
 	}
 
 	/*Sweep.phase is bounded in [0, _2PI), so feed CORDIC directly without
@@ -116,6 +142,12 @@ static void Sweep_Step(MotorControl_TypeDef *MotorControl, float fb)
 
 	if(Sweep.mode == SWEEP_MODE_SPEED)
 		MotorControl->speed_Shadow = ref;
+	else if(Sweep.mode == SWEEP_MODE_CURRENT_ID)
+	{
+		MotorControl->id_ref = ref;
+		MotorControl->iq_ref = 0.0f;
+		MotorControl->is_ref = 0.0f;
+	}
 	else
 		MotorControl->is_ref = ref;
 
@@ -123,6 +155,9 @@ static void Sweep_Step(MotorControl_TypeDef *MotorControl, float fb)
 	{
 		Sweep.acc_re += fb * c;
 		Sweep.acc_im += fb * s;
+		Sweep.acc_dc += fb;
+		Sweep.acc_c += c;
+		Sweep.acc_s += s;
 		Sweep.sample_count++;
 	}
 }
@@ -139,7 +174,9 @@ void Sweep_Init(Sweep_PointCallback on_point, Sweep_DoneCallback on_done)
 	/*These are transient analysis settings kept in RAM only, so they must be
 	  seeded here: Param_Download() skips Param_Return_Default() whenever the
 	  stored flash version still matches.*/
-	Sweep.iq_dc = 5.0f;
+	Sweep.id_dc = 0.0f;
+	Sweep.id_amp = 1.0f;
+	Sweep.iq_dc = 0.0f;
 	Sweep.iq_amp = 1.0f;
 	Sweep.spd_dc = 0.0f;
 	Sweep.spd_amp = 0.0f;
@@ -163,6 +200,7 @@ bool Sweep_Start(uint8_t mode, uint8_t flags)
 {
 	float f_start;
 	float f_end;
+	float f_max;
 	float dc;
 	float amp;
 	uint16_t points;
@@ -170,20 +208,22 @@ bool Sweep_Start(uint8_t mode, uint8_t flags)
 	uint16_t integ;
 	uint32_t primask;
 
-	if(mode == SWEEP_MODE_CURRENT)
+	if(mode == SWEEP_MODE_CURRENT || mode == SWEEP_MODE_CURRENT_ID)
 	{
 		f_start = Sweep.cur_f_start;
 		f_end = Sweep.cur_f_end;
+		f_max = 4000.0f;
 		points = Sweep.cur_points;
 		settle = Sweep.cur_settle;
 		integ = Sweep.cur_integ;
-		dc = Sweep.iq_dc;
-		amp = Sweep.iq_amp;
+		dc = (mode == SWEEP_MODE_CURRENT_ID) ? Sweep.id_dc : Sweep.iq_dc;
+		amp = (mode == SWEEP_MODE_CURRENT_ID) ? Sweep.id_amp : Sweep.iq_amp;
 	}
 	else if(mode == SWEEP_MODE_SPEED)
 	{
 		f_start = Sweep.spd_f_start;
 		f_end = Sweep.spd_f_end;
+		f_max = 1000.0f;
 		points = Sweep.spd_points;
 		settle = Sweep.spd_settle;
 		integ = Sweep.spd_integ;
@@ -197,25 +237,32 @@ bool Sweep_Start(uint8_t mode, uint8_t flags)
 
 	if(points < 2U || points > SWEEP_MAX_POINTS)
 		return false;
-	if(f_start <= 0.0f || f_end <= f_start)
+	if(f_start <= 0.0f || f_end <= f_start || f_end > f_max)
 		return false;
 	if(settle == 0U || integ == 0U)
 		return false;
 	/*Without an excitation amplitude the lock-in would only measure noise.*/
-	if(amp <= 0.0f)
+	if(amp <= 0.0f || fast_abs(dc) + amp > Sweep_Limit(mode))
 		return false;
 
+	float freq_ratio = powf(f_end / f_start, 1.0f / (float)(points - 1U));
 	primask = __get_PRIMASK();
 	__disable_irq();
 
-	Sweep.active = false;
+	if(MotorControl.ErrorNow != No_Error ||
+	   MotorControl.ModeNow != (mode == SWEEP_MODE_SPEED ? Speed_Mode : Current_Mode))
+	{
+		if(primask == 0U)
+			__enable_irq();
+		return false;
+	}
 	Sweep.mode = mode;
 	Sweep.flags = flags;
 	Sweep.point_index = 0U;
 	Sweep.point_count = points;
 	Sweep.freq = f_start;
 	Sweep.start_freq = f_start;
-	Sweep.freq_ratio = powf(f_end / f_start, 1.0f / (float)(points - 1U));
+	Sweep.freq_ratio = freq_ratio;
 	Sweep.dc_ref = dc;
 	Sweep.amp_ref = amp;
 	Sweep.settle_periods = settle;
@@ -259,13 +306,23 @@ void Sweep_Abort(uint8_t reason)
 }
 
 /**
+	* @brief  Record control-loop saturation during the active integration window
+ **/
+void Sweep_MarkSaturated(uint8_t mask)
+{
+	if(Sweep.active && Sweep.period_count >= Sweep.settle_periods)
+		Sweep.sat_flags |= mask;
+}
+
+/**
 	* @brief  Advance the current-loop sweep by one 20 kHz FOC step
  **/
 void Sweep_CurrentStep(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl)
 {
 	if(!Sweep.active)
 		return;
-	Sweep_Step(MotorControl, FOC->Iq);
+	const float fb = (Sweep.mode == SWEEP_MODE_CURRENT_ID) ? FOC->Id : FOC->Iq;
+	Sweep_Step(MotorControl, fb);
 }
 
 /**

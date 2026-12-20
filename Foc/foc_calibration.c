@@ -23,7 +23,6 @@ static uint32_t p_error_arr_samples = 0U;
 volatile CalibStep_TyepeDef CalibStep = CS_NULL;
 
 extern MotorControl_TypeDef MotorControl;
-extern MotorLimit_TypeDef MotorLimit;
 
 typedef enum
 {
@@ -397,15 +396,15 @@ void Task_Calib_R_L_Flux(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, M
 			R_current[1] = 0.0f;
 		    R_current[2] = 0.0f;
 
-			if(MotorControl->motor_phase_resistance > MotorLimit->max_phase_resistance)
+			if(!(MotorControl->motor_phase_resistance > 0.0f &&
+			     MotorControl->motor_phase_resistance <= MotorLimit->max_phase_resistance))
 			{
 				Set_ErrorNow(Large_Phase_Resistance);
 				CalibStep = CS_NULL;
 			}
 			else
 			{
-				MotorControl->id_Ki = MotorControl->motor_phase_resistance * MotorControl->current_bandwidth;
-				MotorControl->iq_Ki = MotorControl->motor_phase_resistance * MotorControl->current_bandwidth;
+				FOC_UpdateCurrentPI(MotorControl);
 
 				CalibStep = CS_MOTOR_L_START;
 			}
@@ -485,16 +484,17 @@ void Task_Calib_R_L_Flux(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, M
 			loop_count = 0;
 			time = 0;
 
-			if(MotorControl->motor_d_inductance > MotorLimit->max_phase_inductance  ||
-			   MotorControl->motor_q_inductance > MotorLimit->max_phase_inductance)
+			if(!(MotorControl->motor_d_inductance > 0.0f &&
+			     MotorControl->motor_d_inductance <= MotorLimit->max_phase_inductance &&
+			     MotorControl->motor_q_inductance > 0.0f &&
+			     MotorControl->motor_q_inductance <= MotorLimit->max_phase_inductance))
 			{
 				Set_ErrorNow(Large_Phase_Inductance);
 				CalibStep = CS_NULL;
 			}
 			else
 			{
-				MotorControl->id_Kp = MotorControl->motor_d_inductance * MotorControl->current_bandwidth;
-				MotorControl->iq_Kp = MotorControl->motor_q_inductance * MotorControl->current_bandwidth;
+				FOC_UpdateCurrentPI(MotorControl);
 				CalibStep = CS_MOTOR_FLUX_START;
 				PWM_TurnOnHighSides();
 			}
@@ -576,7 +576,7 @@ void Task_Calib_R_L_Flux(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, M
 			
 
 			/*judge the freshly computed value, not the stale stored field*/
-			if(flux > MotorLimit->max_flux)
+			if(!(flux > 0.0f && flux <= MotorLimit->max_flux))
 			{
 				Set_ErrorNow(Large_Flux);
 			}

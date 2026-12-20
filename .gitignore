@@ -25,6 +25,10 @@
 *.uvguix.*
 *.uvgui.* 
 
+#CubeMX local project cache
+.mxproject
+
 #JLINK file
 JLinkLog.txt
+JLinkSettings.ini
 *.dbgconf

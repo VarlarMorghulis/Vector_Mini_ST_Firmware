@@ -14,15 +14,6 @@
 					else  \
 							LED_G_GPIO_Port->BSRR = LED_G_Pin;
 
-#define TEST(a)	if(a) \
-							TEST_GPIO_Port->BSRR = (uint32_t)TEST_Pin << 16U; \
-					else  \
-							TEST_GPIO_Port->BSRR = TEST_Pin;
-					
-/*LED toggle macro*/
-#define LED_R_TOGGLE 	{LED_R_GPIO_Port->ODR ^= LED_R_Pin;}	
-#define LED_G_TOGGLE 	{LED_G_GPIO_Port->ODR ^= LED_G_Pin;}	
-
 typedef struct
 {
 	bool mode_or_error;

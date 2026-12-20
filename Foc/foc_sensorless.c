@@ -124,9 +124,9 @@ static void Fluxobserver_Update(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorCon
 	/*anti-parallel rotor-flux convention: theta_e = flux angle + pi, omega_e = -dtheta_e/dt*/
 	Fluxobserver->theta_e = normalizeAngle(fast_atan2(Fluxobserver->x2, Fluxobserver->x1) + _PI);
 
+	Fluxobserver->pll_phase = normalizeAngle(Fluxobserver->pll_phase - Fluxobserver->pll_omega * Current_Ts);
 	err = wrap_pi(Fluxobserver->theta_e - Fluxobserver->pll_phase);
-	Fluxobserver->pll_phase = normalizeAngle(
-		Fluxobserver->pll_phase + (-Fluxobserver->pll_omega + SL_PLL_KP * err) * Current_Ts);
+	Fluxobserver->pll_phase = normalizeAngle(Fluxobserver->pll_phase + SL_PLL_KP * err * Current_Ts);
 	Fluxobserver->pll_omega -= SL_PLL_KI * err * Current_Ts;
 	Fluxobserver->omega_e    = Fluxobserver->pll_omega;
 }
@@ -264,8 +264,9 @@ static void IF_Update(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl,
 			{
 				float clamped_we = constrain(target_we, -MotorControl->sl_if_speed, MotorControl->sl_if_speed);
 				float prev_rate  = IF->rate;
-				float run_accel  = MotorControl->isUseSpeedRamp
-					? (((clamped_we >= IF->rate) ? MotorControl->speed_Acc : MotorControl->speed_Dec) * (float)MotorControl->motor_pole_pairs)
+				float ramp_slope = (clamped_we >= IF->rate) ? MotorControl->speed_Acc : MotorControl->speed_Dec;
+				float run_accel  = (MotorControl->isUseSpeedRamp && ramp_slope > 0.0f)
+					? (ramp_slope * (float)MotorControl->motor_pole_pairs)
 					: accel;
 
 				IF->drag_current = step_towards(IF->drag_current, i_target, (i_target / IF_CURR_RAMP_TIME) * Current_Ts);
@@ -457,10 +458,14 @@ void Sensorless_Update(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, Flu
 	  for Park_Transform while CPU runs re-entry checks & mechanical velocity math*/
 	FOC->theta_e = theta_out;
 	CORDIC_SinCos_StartNorm(theta_out);
+	FOC->vel_e = omega_out;
+	FOC->vel_m = omega_out * Sensorless->inv_pole_pairs;
 
 	if(Sensorless->state == Sensorless_State_Flux)
 	{
-		float target_we = MotorControl->speed_Shadow * (float)pole_pairs;
+		/* At handover speed_Shadow was seeded from the observer. Use the
+		   actual command to distinguish a requested stop from a slow estimate. */
+		float target_we = MotorControl->speed_ref * (float)pole_pairs;
 		if(MotorControl->ModeNow == Speed_Mode &&
 		   fast_abs(Fluxobserver->omega_e) < MotorControl->sl_if_speed * IF_REENTRY_RATIO &&
 		   (fast_abs(target_we) < MotorControl->sl_if_speed * IF_REENTRY_RATIO || target_we * Fluxobserver->omega_e < 0.0f))
@@ -481,11 +486,8 @@ void Sensorless_Update(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, Flu
 			else
 				Sensorless->redrag_timer = 0.0f;
 
-			if(Sensorless->redrag_timer >= MotorControl->sl_redrag_hyst)
+			if(below_redrag && Sensorless->redrag_timer >= MotorControl->sl_redrag_hyst)
 				Sensorless_IfEnter(FOC, MotorControl, Sensorless, true);
 		}
 	}
-
-	FOC->vel_e = omega_out;
-	FOC->vel_m = omega_out * Sensorless->inv_pole_pairs;
 }

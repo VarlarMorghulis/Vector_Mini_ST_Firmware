@@ -34,26 +34,6 @@ float Speed_PI_Ctrl(PID_TypeDef *PID)
 }
 
 /**
-	* @brief  Position loop P control 
-    * @param  *PID: PID struct pointer
-	* @retval output value of PI calculation
- **/
-float Position_P_Ctrl(PID_TypeDef *PID)
-{
-	PID->error = PID->ref_value - PID->fbk_value;
-	
-	PID->error_sum += PID->error * PID->Ki * Position_Ts;
-	
-	PID->error_sum = constrain(PID->error_sum, -1.0f, 1.0f);
-	
-	PID->output = PID->Kp * PID->error;
-	
-	PID->output= constrain(PID->output, -1.0f, 1.0f);
-
-	return PID->output * PID->output_max;
-}
-
-/**
 	* @brief  Clear running PID parameter
     * @param  *PID: PID struct pointer
  **/

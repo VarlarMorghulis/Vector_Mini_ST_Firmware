@@ -18,10 +18,15 @@
   Only the finished correlation of each frequency point leaves the board; the
   host derives gain/phase, plots the Bode curve and finds -3 dB.*/
 
-#define SWEEP_MODE_CURRENT 0U
-#define SWEEP_MODE_SPEED   1U
+#define SWEEP_MODE_CURRENT    0U
+#define SWEEP_MODE_SPEED      1U
+#define SWEEP_MODE_CURRENT_ID 2U
 
 #define SWEEP_FLAG_PHASE_COMP 0x01U
+
+#define SWEEP_SAT_NONE        0x00U
+#define SWEEP_SAT_VOLTAGE     0x01U
+#define SWEEP_SAT_CURRENT     0x02U
 
 #define SWEEP_DONE_COMPLETED    0U
 #define SWEEP_DONE_STOPPED      1U
@@ -55,9 +60,15 @@ typedef struct
 	uint16_t period_count;	/*completed excitation periods in this point*/
 	float    acc_re;		/*sum of fb*cos(phase)*/
 	float    acc_im;		/*sum of fb*sin(phase)*/
+	float    acc_dc;		/*sum of fb for DC mean removal*/
+	float    acc_c;			/*sum of cos(phase) for DC mean removal*/
+	float    acc_s;			/*sum of sin(phase) for DC mean removal*/
 	uint32_t sample_count;
+	uint8_t  sat_flags;		/*SWEEP_SAT_* observed during integration window*/
 
 	/*parameter mirrors, RAM only (transient analysis configuration)*/
+	float    id_dc;
+	float    id_amp;
 	float    iq_dc;
 	float    iq_amp;
 	float    spd_dc;
@@ -83,13 +94,15 @@ typedef void (*Sweep_PointCallback)(uint8_t idx,
 									float freq_hz,
 									float re,
 									float im,
-									float amp);
+									float amp,
+									uint8_t sat_flags);
 /*Called from ISR or task context when the sweep stops for any reason.*/
 typedef void (*Sweep_DoneCallback)(uint8_t reason, uint8_t reported);
 
 void Sweep_Init(Sweep_PointCallback on_point, Sweep_DoneCallback on_done);
 bool Sweep_Start(uint8_t mode, uint8_t flags);
 void Sweep_Abort(uint8_t reason);
+void Sweep_MarkSaturated(uint8_t mask);
 void Sweep_CurrentStep(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl);
 void Sweep_SpeedStep(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl);
 

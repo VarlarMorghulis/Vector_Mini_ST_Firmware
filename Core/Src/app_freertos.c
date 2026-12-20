@@ -57,7 +57,6 @@ osThreadId FlashHandle;
 osThreadId InitHandle;
 osThreadId Encoder_CalibHandle;
 osThreadId TemperatureHandle;
-osThreadId Encoder_ServiceHandle;
 osThreadId CAN_ServiceHandle;
 osThreadId CAN_MessageHandle;
 osThreadId USB_TxHandle;
@@ -83,7 +82,6 @@ void Task_Flash(void const * argument);
 void Task_Init(void const * argument);
 void Task_Encoder_Calib(void const * argument);
 void Task_Temperature(void const * argument);
-void Task_Encoder_Service(void const * argument);
 void Task_CAN_Service(void const * argument);
 void Task_CAN_Message(void const * argument);
 void Task_USB_Tx(void const * argument);
@@ -167,7 +165,7 @@ void MX_FREERTOS_Init(void) {
   FlashHandle = osThreadCreate(osThread(Flash), NULL);
 
   /* definition and creation of Init */
-  osThreadDef(Init, Task_Init, osPriorityIdle, 0, 256);
+  osThreadDef(Init, Task_Init, osPriorityHigh, 0, 256);
   InitHandle = osThreadCreate(osThread(Init), NULL);
 
   /* definition and creation of Encoder_Calib */
@@ -177,10 +175,6 @@ void MX_FREERTOS_Init(void) {
   /* definition and creation of Temperature */
   osThreadDef(Temperature, Task_Temperature, osPriorityNormal, 0, 128);
   TemperatureHandle = osThreadCreate(osThread(Temperature), NULL);
-
-  /* definition and creation of Encoder_Service */
-  osThreadDef(Encoder_Service, Task_Encoder_Service, osPriorityLow, 0, 64);
-  Encoder_ServiceHandle = osThreadCreate(osThread(Encoder_Service), NULL);
 
   /* definition and creation of CAN_Service */
   osThreadDef(CAN_Service, Task_CAN_Service, osPriorityLow, 0, 64);
@@ -281,13 +275,10 @@ void Task_RGB(void const * argument)
 void Task_Flash(void const * argument)
 {
   /* USER CODE BEGIN Task_Flash */
-  vTaskSuspend(NULL);
-
-  /* Infinite loop */
   for(;;)
   {
+    ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
     Task_Flash_SaveParam();
-    vTaskSuspend(NULL);
   }
   /* USER CODE END Task_Flash */
 }
@@ -335,30 +326,13 @@ void Task_Encoder_Calib(void const * argument)
 /* USER CODE END Header_Task_Temperature */
 void Task_Temperature(void const * argument)
 {
+  /* USER CODE BEGIN Task_Temperature */
   for(;;)
   {
     Temperature_Update(&FOC);
     osDelay(10U);
   }
   /* USER CODE END Task_Temperature */
-}
-
-/* USER CODE BEGIN Header_Task_Encoder_Service */
-/**
-* @brief Function implementing the Encoder_Service thread.
-* @param argument: Not used
-* @retval None
-*/
-/* USER CODE END Header_Task_Encoder_Service */
-void Task_Encoder_Service(void const * argument)
-{
-  /* USER CODE BEGIN Task_Encoder_Service */
-  /* Infinite loop */
-  for(;;)
-  {
-    Task_Encoder_ServiceLoop();
-  }
-  /* USER CODE END Task_Encoder_Service */
 }
 
 /* USER CODE BEGIN Header_Task_CAN_Service */

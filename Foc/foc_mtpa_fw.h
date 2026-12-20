@@ -20,16 +20,12 @@
  *              v
  *   iq = clamp(iq_m, sqrt(imax^2 - id^2))   d first, q takes the rest
  *
- * The voltage loop owns the operating point, so Rs/L/psi_f errors only shift
- * where weakening starts. Deeper id lowers |us| and, once the current circle
- * binds, also lowers iq, so the loop is monotonic down to id_lo. The
- * integrator state is clamped to the usable span every cycle: no windup.
  */
 typedef struct
 {
 	float did_out;		/*voltage loop output, also its integrator state (A)*/
 	float id_mtpa;		/*MTPA feedforward id (A)*/
-	float us_mag;		/*commanded |us| of the previous cycle (V)*/
+	float us_mag;		/*filtered applied voltage magnitude (V)*/
 	float iq_lim;		/*current circle iq limit at the commanded id (A)*/
 }MTPA_FW_TypeDef;
 
@@ -39,10 +35,8 @@ void MTPA_FW_Reset(void);
 
 /**
 	* @brief  MTPA / field weakening allocator, runs every current loop cycle
-	* @param  i_budget: stator-current circle radius of the mode. Speed/position
-	*         pass current_output_limit; current mode passes |is_ref| so field
-	*         weakening never pulls total current above the commanded magnitude.
-	*         The budget is clamped to the hardware limit inside.
+	* @param  i_budget: total current limit. A zero torque command can still
+	*         require negative d-axis current above base speed.
  **/
 void MTPA_FW_Update(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, float i_budget, float dt);
 

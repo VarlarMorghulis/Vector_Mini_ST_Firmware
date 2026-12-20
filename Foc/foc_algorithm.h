@@ -9,7 +9,6 @@ typedef struct
 {
 	float Vbus,Vbus_filt;
 	float Ibus,Ibus_filt;
-	float Power_filt;
 	float Valpha,Vbeta;
 	float Vd,Vq;
 	float Ia,Ib,Ic;
@@ -143,6 +142,18 @@ FOC_INLINE void PWM_TurnOnLowSides(void)
 	TIM1->CCR1 = 0;
 	TIM1->CCR2 = 0;
 	TIM1->CCR3 = 0;
+}
+
+/**
+  * @brief  Recompute d/q current-loop PI gains from R, Ld, Lq and current_bandwidth (Hz)
+  **/
+FOC_INLINE void FOC_UpdateCurrentPI(MotorControl_TypeDef *MotorControl)
+{
+	float bandwidth = MotorControl->current_bandwidth * _2PI;
+	MotorControl->id_Kp = MotorControl->motor_d_inductance * bandwidth;
+	MotorControl->iq_Kp = MotorControl->motor_q_inductance * bandwidth;
+	MotorControl->id_Ki = MotorControl->motor_phase_resistance * bandwidth;
+	MotorControl->iq_Ki = MotorControl->motor_phase_resistance * bandwidth;
 }
 
 void FOC_Voltage(FOC_TypeDef *FOC, float Vd_set, float Vq_set, float phase);

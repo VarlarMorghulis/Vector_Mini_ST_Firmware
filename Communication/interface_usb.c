@@ -10,6 +10,7 @@
 #include "encoder.h"
 #include "foc_algorithm.h"
 #include "foc_errhandle.h"
+#include "foc_sensorless.h"
 #include "foc_sweep.h"
 #include "hw_conf.h"
 #include "utils.h"
@@ -34,6 +35,7 @@ typedef struct
 	float    re;
 	float    im;
 	float    amp;
+	uint8_t  sat_flags;
 }USBSweepPoint_TypeDef;
 
 #define VL_SOF0                       0xA5U
@@ -66,7 +68,6 @@ typedef struct
 #define VL_CH_POS_M_ONBOARD           0x003CU
 #define VL_CH_SPEED_EXTERNAL          0x003EU
 #define VL_CH_POS_M_EXTERNAL          0x0040U
-#define VL_CH_TEMPERATURE             0x0042U
 #define VL_CH_POS_E_ONBOARD           0x005CU
 #define VL_CH_POS_E_EXTERNAL          0x005EU
 #define VL_CH_SPEED_SENSORLESS        0x0060U
@@ -104,6 +105,7 @@ extern StreamBufferHandle_t USB_RxStreamBufferHandle;
 extern osThreadId USB_SafetyHandle;
 extern MotorControl_TypeDef MotorControl;
 extern FOC_TypeDef FOC;
+extern Sensorless_TypeDef Sensorless;
 extern Encoder_TypeDef OnBoard_Encoder;
 extern Encoder_TypeDef External_Encoder;
 
@@ -193,7 +195,8 @@ static void USB_SweepReportPointIRQ(uint8_t idx,
 									float freq_hz,
 									float re,
 									float im,
-									float amp)
+									float amp,
+									uint8_t sat_flags)
 {
 	USBSweepPoint_TypeDef point;
 
@@ -204,6 +207,7 @@ static void USB_SweepReportPointIRQ(uint8_t idx,
 	point.re = re;
 	point.im = im;
 	point.amp = amp;
+	point.sat_flags = sat_flags;
 	(void)USB_SweepRingPushFromIRQ(&point);
 }
 
@@ -424,13 +428,8 @@ void USB_DisconnectSafetyTask(void const *argument)
 
 		taskENTER_CRITICAL();
 		ModeSwitch_Handle(Motor_Disable);
-		if(Get_ModeNow() != Motor_Disable)
-			Set_ModeNow(Motor_Disable);
-		taskEXIT_CRITICAL();
-
-		/*The link is gone, so nothing can stop the excitation any more; drop it
-		  here rather than waiting for the FOC fault hook.*/
 		Sweep_Abort(SWEEP_DONE_DISCONNECTED);
+		taskEXIT_CRITICAL();
 	}
 }
 
@@ -447,17 +446,7 @@ bool USB_IsApplicationActive(void)
 
 static void USB_PostTxEvent(USBTxEvent_TypeDef tx_event)
 {
-	if(__get_IPSR() != 0U)
-	{
-		BaseType_t xHigherPriorityTaskWoken = pdFALSE;
-		uint32_t tx_event_value = (uint32_t)tx_event;
-		(void)xQueueSendFromISR(USB_TxEvent_QueueHandle, &tx_event_value, &xHigherPriorityTaskWoken);
-		portYIELD_FROM_ISR(xHigherPriorityTaskWoken);
-	}
-	else
-	{
-		(void)osMessagePut(USB_TxEvent_QueueHandle, (uint32_t)tx_event, 0);
-	}
+	(void)osMessagePut(USB_TxEvent_QueueHandle, (uint32_t)tx_event, 0);
 }
 
 static bool USB_TxWrite(uint8_t *buf, uint16_t len, uint32_t timeout_ms)
@@ -474,7 +463,11 @@ static bool USB_TxWrite(uint8_t *buf, uint16_t len, uint32_t timeout_ms)
 
 	do
 	{
+		taskENTER_CRITICAL();
 		tx_result = CDC_Transmit_FS(buf, len);
+		taskEXIT_CRITICAL();
+		if(tx_result == USBD_FAIL)
+			return false;
 		if(tx_result == USBD_OK)
 			return osSemaphoreWait(USB_TxDone_SemaphoreHandle, timeout_ms) == osOK;
 		if(timeout_ms == 0U)
@@ -709,7 +702,7 @@ static void USB_HandleSweepRequest(uint8_t seq,
 	}
 
 	mode = payload[0];
-	if(mode == SWEEP_MODE_CURRENT)
+	if(mode == SWEEP_MODE_CURRENT || mode == SWEEP_MODE_CURRENT_ID)
 	{
 		if(MotorControl.ModeNow != Current_Mode)
 		{
@@ -726,7 +719,8 @@ static void USB_HandleSweepRequest(uint8_t seq,
 	}
 	else if(mode == SWEEP_MODE_SPEED)
 	{
-		if(MotorControl.ModeNow != Speed_Mode)
+		if(MotorControl.ModeNow != Speed_Mode ||
+		   (MotorControl.isUseSensorless && Sensorless.state == Sensorless_State_If))
 		{
 			(void)USB_QueueSweepConfigResponse(seq, false, VL_STATUS_BUSY, mode);
 			return;
@@ -772,7 +766,6 @@ static void USB_RequestEnterBootloader(uint8_t seq, uint8_t op)
 	if(USB_HostSessionActive)
 		USB_RequestMotorDisable();
 	USB_StreamActive = false;
-	USB_StreamFlushPending = true;
 	USB_PostTxEvent(USB_TX_EVT_ENTER_BOOT);
 }
 
@@ -792,6 +785,7 @@ void USB_RxIRQHandler(uint8_t *data, uint16_t length)
 
 	if(data == NULL || length == 0U || USB_RxStreamBufferHandle == NULL)
 		return;
+	USB_HostSessionActive = true;
 	USB_LastActivityTick = HAL_GetTick();
 	(void)xStreamBufferSendFromISR(USB_RxStreamBufferHandle,
 								   data,
@@ -802,14 +796,8 @@ void USB_RxIRQHandler(uint8_t *data, uint16_t length)
 
 void USB_RxTaskLoop(void)
 {
-	static bool initialized = false;
 	uint8_t rx_buf[USB_RX_TASK_BUFFER_LEN];
 
-	if(!initialized)
-	{
-		USB_ServiceInit();
-		initialized = true;
-	}
 	if(USB_RxStreamBufferHandle == NULL)
 	{
 		osDelay(1);
@@ -820,7 +808,7 @@ void USB_RxTaskLoop(void)
 											   rx_buf,
 											   sizeof(rx_buf),
 											   portMAX_DELAY);
-	if(rx_len > 0U)
+	if(rx_len > 0U && USB_HostSessionActive)
 		VectorLink_ProcessBytes(rx_buf, (uint16_t)rx_len);
 }
 
@@ -907,6 +895,7 @@ bool USB_TxTaskService(void)
 		memcpy(&payload[4], &sweep_point.freq_hz, sizeof(float));
 		memcpy(&payload[8], &gain_db, sizeof(float));
 		memcpy(&payload[12], &phase_deg, sizeof(float));
+		payload[16] = sweep_point.sat_flags;
 
 		frame_len = USB_BuildFrame(frame,
 								   VL_TYPE_SWEEP | VL_FLAG_IS_RESP,
@@ -914,7 +903,7 @@ bool USB_TxTaskService(void)
 								   VL_OP_SWEEP_RESULT,
 								   VL_STATUS_OK,
 								   payload,
-								   16U);
+								   17U);
 		return USB_TxWrite(frame, frame_len, USB_TX_MESSAGE_TIMEOUT_MS);
 	}
 

@@ -7,7 +7,6 @@
 #include "fdcan.h"
 #include "utils.h"
 #include "foc_algorithm.h"
-#include "foc_param.h"
 #include "foc_errhandle.h"
 #include "encoder.h"
 #include "protocol.h"
@@ -21,10 +20,8 @@ static uint8_t CAN_NodeIdLast = 0x00;
 extern osMessageQId CANMsg_QueueHandle;
 extern MotorControl_TypeDef MotorControl;
 extern MotorLimit_TypeDef MotorLimit;
-extern ModeNow_TypeDef ModeLast;
 extern FOC_TypeDef FOC;
 extern Encoder_TypeDef OnBoard_Encoder,External_Encoder;
-extern InterfaceParam_TypeDef InterfaceParam;
 
 /*Wire IDs are assigned by the user-guide parameter order; each even ID writes
   a value and the following odd ID reads it. Keep this list in that order.*/
@@ -55,6 +52,8 @@ static const uint16_t CAN_VectorLinkParamIds[] =
 	VL_PARAM_MOTOR_LIMIT_CAN_HB_TIMEOUT,
 	VL_PARAM_MOTOR_CONTROL_IS_USE_CURRENT_DECOUPLING,
 	VL_PARAM_MOTOR_CONTROL_IS_USE_MTPA_FW,
+	VL_PARAM_MOTOR_CONTROL_FW_MAX_CURRENT, VL_PARAM_MOTOR_CONTROL_FW_MARGIN,
+	VL_PARAM_MOTOR_CONTROL_FW_BW,
 	VL_PARAM_MOTOR_CONTROL_ID_KP, VL_PARAM_MOTOR_CONTROL_ID_KI,
 	VL_PARAM_MOTOR_CONTROL_IQ_KP, VL_PARAM_MOTOR_CONTROL_IQ_KI,
 	VL_PARAM_MOTOR_CONTROL_CURRENT_BANDWIDTH,
@@ -72,23 +71,23 @@ static bool CAN_ReadStatus(uint8_t param_id, float *value)
 		return false;
 	switch(param_id)
 	{
-		case 0x67U: *value = FOC.Vbus_filt; break;
-		case 0x69U: *value = FOC.Ibus_filt; break;
-		case 0x6BU: *value = FOC.Ia; break;
-		case 0x6DU: *value = FOC.Ib; break;
-		case 0x6FU: *value = FOC.Ic; break;
-		case 0x71U: *value = FOC.Id; break;
-		case 0x73U: *value = FOC.Iq; break;
-		case 0x75U: *value = OnBoard_Encoder.vel; break;
-		case 0x77U: *value = OnBoard_Encoder.pos; break;
-		case 0x79U: *value = External_Encoder.vel; break;
-		case 0x7BU: *value = External_Encoder.pos; break;
-		case 0x7DU: *value = FOC.temp; break;
-		case 0x7FU: *value = MotorControl.motor_phase_resistance * 1000.0f; break;
-		case 0x81U: *value = MotorControl.motor_d_inductance * 1000000.0f; break;
-		case 0x83U: *value = MotorControl.motor_q_inductance * 1000000.0f; break;
-		case 0x85U: *value = MotorControl.motor_flux * 1000.0f; break;
-		case 0x87U: *value = (float)Get_ErroNow(); break;
+		case CAN_GET_VBUS: *value = FOC.Vbus_filt; break;
+		case CAN_GET_IBUS: *value = FOC.Ibus_filt; break;
+		case CAN_GET_IA: *value = FOC.Ia; break;
+		case CAN_GET_IB: *value = FOC.Ib; break;
+		case CAN_GET_IC: *value = FOC.Ic; break;
+		case CAN_GET_ID: *value = FOC.Id; break;
+		case CAN_GET_IQ: *value = FOC.Iq; break;
+		case CAN_GET_SPEED1_FILT: *value = OnBoard_Encoder.vel; break;
+		case CAN_GET_POS1_FILT: *value = OnBoard_Encoder.pos; break;
+		case CAN_GET_SPEED2_FILT: *value = External_Encoder.vel; break;
+		case CAN_GET_POS2_FILT: *value = External_Encoder.pos; break;
+		case CAN_GET_TEMP: *value = FOC.temp; break;
+		case CAN_GET_RS: *value = MotorControl.motor_phase_resistance * 1000.0f; break;
+		case CAN_GET_LD: *value = MotorControl.motor_d_inductance * 1000000.0f; break;
+		case CAN_GET_LQ: *value = MotorControl.motor_q_inductance * 1000000.0f; break;
+		case CAN_GET_FLUX: *value = MotorControl.motor_flux * 1000.0f; break;
+		case CAN_GET_ERROR: *value = (float)Get_ErroNow(); break;
 		default: return false;
 	}
 	return true;
@@ -98,26 +97,22 @@ static uint16_t CAN_StatusWritableParamId(uint8_t param_id)
 {
 	switch(param_id)
 	{
-		case 0x7EU: return VL_PARAM_MOTOR_CONTROL_MOTOR_PHASE_RESISTANCE;
-		case 0x80U: return VL_PARAM_MOTOR_CONTROL_MOTOR_D_INDUCTANCE;
-		case 0x82U: return VL_PARAM_MOTOR_CONTROL_MOTOR_Q_INDUCTANCE;
-		case 0x84U: return VL_PARAM_MOTOR_CONTROL_MOTOR_FLUX;
+		case CAN_SET_RS: return VL_PARAM_MOTOR_CONTROL_MOTOR_PHASE_RESISTANCE;
+		case CAN_SET_LD: return VL_PARAM_MOTOR_CONTROL_MOTOR_D_INDUCTANCE;
+		case CAN_SET_LQ: return VL_PARAM_MOTOR_CONTROL_MOTOR_Q_INDUCTANCE;
+		case CAN_SET_FLUX: return VL_PARAM_MOTOR_CONTROL_MOTOR_FLUX;
 		default: return 0U;
 	}
 }
 
 static void FDCAN1_ConfigBitTiming(void)
 {
-	if(CANMsg.baudrate <= 1000)
-	{
-		hfdcan1.Init.DataPrescaler = 10000 / CANMsg.baudrate;
-		hfdcan1.Init.NominalPrescaler = 10000 / CANMsg.baudrate;
-	}
-	else
-	{
-		hfdcan1.Init.DataPrescaler = 10000 / CANMsg.baudrate;
-		hfdcan1.Init.NominalPrescaler = 10;
-	}
+	/* 170 MHz, 17 tq/bit. Divide before the 5-bit data prescaler. */
+	uint32_t div = (CANMsg.baudrate <= 125U) ? 4U : (CANMsg.baudrate <= 250U ? 2U : 1U);
+	hfdcan1.Init.ClockDivider = (div == 4U) ? FDCAN_CLOCK_DIV4 :
+	                            (div == 2U) ? FDCAN_CLOCK_DIV2 : FDCAN_CLOCK_DIV1;
+	hfdcan1.Init.DataPrescaler = 10000U / (CANMsg.baudrate * div);
+	hfdcan1.Init.NominalPrescaler = (CANMsg.baudrate > 1000U) ? 10U : hfdcan1.Init.DataPrescaler;
 }
 
 static void FDCAN1_ConfigFilter(void)
@@ -130,14 +125,14 @@ static void FDCAN1_ConfigFilter(void)
 	FDCAN_Filter.FilterConfig	= FDCAN_FILTER_TO_RXFIFO0;
 
 	FDCAN_Filter.FilterID1 = (((uint32_t)CANMsg.node_id) << 8);
-	FDCAN_Filter.FilterID2 = (((uint32_t)CANMsg.node_id) << 8) + 0xFF;
+	FDCAN_Filter.FilterID2 = FDCAN_Filter.FilterID1 + CAN_GET_ERROR;
 
 	if(HAL_FDCAN_ConfigFilter(&hfdcan1, &FDCAN_Filter) != HAL_OK)
 	{
 		Error_Handler();
 	}
 	
-	if(HAL_FDCAN_ConfigGlobalFilter(&hfdcan1, FDCAN_REJECT, FDCAN_REJECT, FDCAN_FILTER_REMOTE, FDCAN_FILTER_REMOTE) != HAL_OK)
+	if(HAL_FDCAN_ConfigGlobalFilter(&hfdcan1, FDCAN_REJECT, FDCAN_REJECT, FDCAN_REJECT_REMOTE, FDCAN_REJECT_REMOTE) != HAL_OK)
 	{
 		Error_Handler();
 	}
@@ -166,6 +161,8 @@ void FDCAN1_Param_Init(void)
 	if(CANMsg.baudrate < 100U || CANMsg.baudrate > 5000U)
 		CANMsg.baudrate = 1000U;
 	FDCAN1_ConfigBitTiming();
+	if(HAL_FDCAN_Init(&hfdcan1) != HAL_OK)
+		Error_Handler();
 	FDCAN1_ConfigFilter();
 	FDCAN1_StartWithNotification();
 	CAN_BaudrateLast = CANMsg.baudrate;
@@ -177,110 +174,29 @@ void FDCAN1_Param_Init(void)
  **/
 void CAN_DisConnect_Handle(void)
 {
-	if(MotorLimit.can_hb_timeout != 0)
+	if((hfdcan1.Instance->PSR & FDCAN_PSR_BO) && (hfdcan1.Instance->CCCR & FDCAN_CCCR_INIT))
+		CLEAR_BIT(hfdcan1.Instance->CCCR, FDCAN_CCCR_INIT);
+
+	CANMsg.can_hb_en = MotorLimit.can_hb_timeout != 0U &&
+		(MotorControl.ModeNow == Current_Mode || MotorControl.ModeNow == Speed_Mode ||
+		 MotorControl.ModeNow == Position_Mode);
+	if(!CANMsg.can_hb_en)
 	{
-		if(MotorControl.ModeNow  == Current_Mode || 
-		   MotorControl.ModeNow  == Speed_Mode   || 
-		   MotorControl.ModeNow  == Position_Mode  )
-		{
-			CANMsg.can_hb_en = true;
-		}
+		CANMsg.can_hb_count = 0U;
+		CANMsg.can_rx_en = false;
 	}
-	else
-	{
-		CANMsg.can_hb_en = false;
-	}
-		
-	if(CANMsg.can_rx_en == true && CANMsg.can_hb_en == true)
-	{
-		/*timeout protect*/
-		if(++ CANMsg.can_hb_count >= MotorLimit.can_hb_timeout)
-		{
-			Set_ErrorNow(CAN_DisConnect);
-		}
-	}
+	else if(CANMsg.can_rx_en && ++CANMsg.can_hb_count >= MotorLimit.can_hb_timeout)
+		Set_ErrorNow(CAN_DisConnect);
 }
 
-/**
-	* @brief  Set encoder state from CAN parameter value
-	* @param  data: encoded encoder state value
- **/
-void CAN_SetEncoderState(int data)
-{
-	int enc1_type,enc1_enable,enc2_type,enc2_enable;
-
-	enc2_enable = data % 10;
-	data /= 10;
-	enc2_type = data % 10;
-	data /= 10;
-	enc1_enable = data % 10;
-	data /= 10;
-	enc1_type = data % 10;
-	
-	if(enc1_type == 0)
-		OnBoard_Encoder.type = TLE5012B;
-	
-	if(enc1_enable == 0)
-		OnBoard_Encoder.enable = ENCODER_DISABLE;
-	else if(enc1_enable == 1)
-		OnBoard_Encoder.enable = ENCODER_ENABLE;
-	
-	if(enc2_type == 0)
-		External_Encoder.type = TLE5012B;
-	else if(enc2_type == 1)
-		External_Encoder.type = MT6816;
-	else if(enc2_type == 2)
-		External_Encoder.type = MT6701;
-	
-	if(enc2_enable == 0)
-		External_Encoder.enable = ENCODER_DISABLE;
-	else if(enc2_enable == 1)
-		External_Encoder.enable = ENCODER_ENABLE;
-
-	Encoder_SyncPosErrorWindow(&MotorControl, &OnBoard_Encoder, &External_Encoder);
-}
-
-/**
-	* @brief  Reconfigure CAN when baudrate or node id setting changes
- **/
 void CAN_ParamChange(void)
 {
 	if(CAN_BaudrateLast != CANMsg.baudrate || CAN_NodeIdLast != CANMsg.node_id)
-    {
-		if (HAL_FDCAN_Stop(&hfdcan1) != HAL_OK)
-		{
+	{
+		if(HAL_FDCAN_Stop(&hfdcan1) != HAL_OK)
 			Error_Handler();
-		}
-		
-		FDCAN1_ConfigBitTiming();
-
-		if (HAL_FDCAN_Init(&hfdcan1) != HAL_OK)
-		{
-			Error_Handler();
-		}
-
-		FDCAN1_ConfigFilter();
-		FDCAN1_StartWithNotification();
+		FDCAN1_Param_Init();
 	}
-	
-	CAN_BaudrateLast = CANMsg.baudrate;
-	CAN_NodeIdLast = CANMsg.node_id;
-}
-
-/**
-	* @brief  Get encoded encoder state
-	* @retval encoded encoder state value
- **/
-int CAN_GetEncoderState(void)
-{
-	int encoder_state = 0;
-	
-	encoder_state += (int)External_Encoder.enable;
-	encoder_state += 10 * (int)External_Encoder.type;
-	encoder_state += 100 * (int)OnBoard_Encoder.enable;
-	encoder_state += 1000 * (int)OnBoard_Encoder.type;
-	
-	return encoder_state;
 }
 
 /**
@@ -291,35 +207,33 @@ int CAN_GetEncoderState(void)
  **/
 void CAN_ReceiveMessage_Update(CAN_PARAM_ID param_id, float data)
 {
-	int data_int = (int)data;
 	uint8_t wire_id = (uint8_t)param_id;
 	float value;
 	VL_Status_TypeDef status;
 
-	if(wire_id < 0x66U)
+	if(wire_id < CAN_SET_VBUS)
 	{
-		uint8_t index = (uint8_t)(wire_id >> 1);
-		if(index >= (sizeof(CAN_VectorLinkParamIds) / sizeof(CAN_VectorLinkParamIds[0])))
-			return;
+		uint16_t param = CAN_VectorLinkParamIds[wire_id >> 1];
 		if((wire_id & 1U) != 0U)
 		{
-			status = VectorLink_ReadParameter(CAN_VectorLinkParamIds[index], &value);
+			status = VectorLink_ReadParameter(param, &value);
 			if(status == VL_STATUS_OK)
 				CAN_SendMessage_Update(param_id, value);
 			return;
 		}
-		if(index == 1U)
+		if(VectorLink_WriteParameter(param, data) != VL_STATUS_OK)
+			return;
+		if(wire_id == CAN_SET_CURRENT)
 			ModeSwitch_Handle(Current_Mode);
-		else if(index == 2U)
+		else if(wire_id == CAN_SET_SPEED)
 			ModeSwitch_Handle(Speed_Mode);
-		else if(index == 3U)
+		else if(wire_id == CAN_SET_POS)
 			ModeSwitch_Handle(Position_Mode);
-		status = VectorLink_WriteParameter(CAN_VectorLinkParamIds[index], data);
-		if(status == VL_STATUS_OK && VectorLink_ReadParameter(CAN_VectorLinkParamIds[index], &value) == VL_STATUS_OK)
+		if(VectorLink_ReadParameter(param, &value) == VL_STATUS_OK)
 			CAN_SendMessage_Update((CAN_PARAM_ID)(wire_id + 1U), value);
 		return;
 	}
-	if(wire_id < 0x88U)
+	if(wire_id <= CAN_GET_ERROR)
 	{
 		uint16_t status_param_id;
 		if((wire_id & 1U) != 0U)
@@ -333,269 +247,6 @@ void CAN_ReceiveMessage_Update(CAN_PARAM_ID param_id, float data)
 		   VectorLink_WriteParameter(status_param_id, data) == VL_STATUS_OK &&
 		   VectorLink_ReadParameter(status_param_id, &value) == VL_STATUS_OK)
 			CAN_SendMessage_Update((CAN_PARAM_ID)(wire_id + 1U), value);
-		return;
-	}
-	
-	switch(param_id)
-	{
-		/*setting parameters*/
-		case CAN_SET_MODE:
-			if(data_int >=0 && data_int <= (int)MODE_NUM)
-				ModeSwitch_Handle((ModeNow_TypeDef)data_int);
-		break;
-		case CAN_GET_MODE:
-			CAN_SendMessage_Update(CAN_GET_MODE, (float)MotorControl.ModeNow);
-		break;
-		
-		case CAN_SET_CURRENT:
-			ModeSwitch_Handle(Current_Mode);
-			if(fast_abs(data) <= MotorLimit.max_phase_current)
-				MotorControl.is_ref = data;
-		break;
-		case CAN_GET_CURRENT_SET:
-			CAN_SendMessage_Update(CAN_GET_CURRENT_SET, MotorControl.iq_ref);
-		break;
-				
-		case CAN_SET_SPEED:
-			ModeSwitch_Handle(Speed_Mode);
-			if(fast_abs(data) <= MotorLimit.max_speed * ONE_BY_2PI)
-				MotorControl.speed_ref = data * _2PI;
-		break;
-		case CAN_GET_SPEED_SET:
-			CAN_SendMessage_Update(CAN_GET_SPEED_SET, MotorControl.speed_ref * ONE_BY_2PI);
-		break;
-		
-		case CAN_SET_POS:
-			ModeSwitch_Handle(Position_Mode);
-			MotorControl.pos_ref  = data * _2PI;
-		break;
-		case CAN_GET_POS_SET:
-			CAN_SendMessage_Update(CAN_GET_POS_SET, MotorControl.pos_ref * ONE_BY_2PI);
-		break;
-		
-		
-		/*user parameters*/
-		case CAN_SET_NODE_ID:
-			if(data_int >= 0 && data_int <= 7)
-				CANMsg.node_id = data;
-		break;
-		case CAN_GET_NODE_ID:
-			CAN_SendMessage_Update(CAN_GET_NODE_ID, (float)CANMsg.node_id);
-		break;
-			
-		case CAN_SET_POLEPARIS:
-			if(data_int >= 2 && data_int <= 30)
-				MotorControl.motor_pole_pairs = data;
-		break;
-		case CAN_GET_POLEPARIS:
-			CAN_SendMessage_Update(CAN_GET_POLEPARIS, (float)MotorControl.motor_pole_pairs);
-		break;
-			
-		case CAN_SET_ENCODER_STATE:
-			if(MotorControl.ModeNow != Current_Mode && 
-			   MotorControl.ModeNow != Speed_Mode   && 
-			   MotorControl.ModeNow != Speed_Mode     )
-			{
-				CAN_SetEncoderState(data_int);
-			}
-		break;
-		case CAN_GET_ENCODER_STATE: 
-			CAN_SendMessage_Update(CAN_GET_ENCODER_STATE, (float)CAN_GetEncoderState());
-		break;
-
-		case CAN_SET_CURRENT_CAL:
-			if(data >= 0.0f && data <= 30.0f)
-				MotorControl.calib_current = data;
-		break;
-		case CAN_GET_CURRENT_CAL:
-			CAN_SendMessage_Update(CAN_GET_CURRENT_CAL, MotorControl.calib_current);
-		break;
-		
-		case CAN_SET_CURRENT_LIMIT:
-			if(data >= 0.1f && data <= 40.0f)
-				MotorControl.current_output_limit = data;
-		break;
-		case CAN_GET_CURRENT_LIMIT:
-			CAN_SendMessage_Update(CAN_GET_CURRENT_LIMIT, MotorControl.current_output_limit);
-		break;
-		
-		case CAN_SET_SPEED_LIMIT:
-			if(data >=0.0f && data <= 400.0f)
-				MotorControl.speed_output_limit = data * _2PI;
-		break;
-		case CAN_GET_SPEED_LIMIT:
-			CAN_SendMessage_Update(CAN_GET_SPEED_LIMIT, MotorControl.speed_output_limit * ONE_BY_2PI);
-		break;
-			
-		case CAN_SET_SPEED_ACC:
-			if(data >= 0.0f && data <= 1000.0f)
-				MotorControl.speed_Acc = data * _2PI;
-		break;
-		case CAN_GET_SPEED_ACC:
-			CAN_SendMessage_Update(CAN_GET_SPEED_ACC, MotorControl.speed_Acc * ONE_BY_2PI);
-		break;
-		
-		case CAN_SET_SPEED_DEC:
-			if(data >= 0.0f && data <= 1000.0f)
-				MotorControl.speed_Dec = data * _2PI;
-		break;
-		case CAN_GET_SPEED_DEC:
-			CAN_SendMessage_Update(CAN_GET_SPEED_DEC, MotorControl.speed_Dec * ONE_BY_2PI);
-		break;
-		
-		case CAN_SET_SPEED_KP:
-			if(data >= 0.01f && data <= 2.0f)
-				MotorControl.speed_Kp = data;
-		break;
-		case CAN_GET_SPEED_KP:
-			CAN_SendMessage_Update(CAN_GET_SPEED_KP, MotorControl.speed_Kp);
-		break;
-		
-		case CAN_SET_SPEED_KI:
-			if(data >= 0.0f && data <= 2.0f)
-				MotorControl.speed_Ki = data;
-		break;
-		case CAN_GET_SPEED_KI:
-			CAN_SendMessage_Update(CAN_GET_SPEED_KI, MotorControl.speed_Ki);
-		break;
-		
-		case CAN_SET_POS_ACC:
-			if(data >= 0.0f && data <= 200.0f)
-				MotorControl.pos_Acc = data * _2PI;
-		break;
-		case CAN_GET_POS_ACC:
-			CAN_SendMessage_Update(CAN_GET_POS_ACC, MotorControl.pos_Acc * ONE_BY_2PI);
-		break;
-		
-		case CAN_SET_POS_DEC:
-			if(data >= 0.0f && data <= 200.0f)
-				MotorControl.pos_Dec = data * _2PI;		
-		break;
-		case CAN_GET_POS_DEC:
-			CAN_SendMessage_Update(CAN_GET_POS_DEC, MotorControl.pos_Dec * ONE_BY_2PI);	
-		break;
-		
-		case CAN_SET_POS_MAXSPEED:
-			if(data >= 0.0f && data <= MotorLimit.max_speed * ONE_BY_2PI)
-				MotorControl.speed_output_limit = data * _2PI;			
-		break;
-		case CAN_GET_POS_MAXSPEED:
-			CAN_SendMessage_Update(CAN_GET_POS_MAXSPEED, MotorControl.speed_output_limit * ONE_BY_2PI);		
-		break;
-		
-		case CAN_SET_POS_KP:
-			if(data >= 0.01f && data <= 1.0f)
-				MotorControl.pos_Kp = data;
-		break;
-		case CAN_GET_POS_KP:
-			CAN_SendMessage_Update(CAN_GET_POS_KP, MotorControl.pos_Kp);
-		break;
-
-		case CAN_SET_POS_KD:
-			if(data >= 0.0f && data <= 1.0f)
-				MotorControl.pos_Kd = data;
-		break;
-		case CAN_GET_POS_KD:
-			CAN_SendMessage_Update(CAN_GET_POS_KD, MotorControl.pos_Kd);
-		break;
-		
-		case CAN_SET_COGGING:
-//			if(data_int == 0)
-//				MotorControl.isUseAnticogging = false;
-//			else if(data_int == 1)
-//				MotorControl.isUseAnticogging = true;
-		break;
-		case CAN_GET_COGGING:
-//			CAN_SendMessage_Update(CAN_GET_COGGING, (float)MotorControl.isUseAnticogging);
-		break;
-	
-		case CAN_SET_CAN_BR:
-			if(data_int == 100 || data_int == 125  || data_int == 200  || data_int == 250  || data_int == 500 ||
-			   data_int ==1000 || data_int == 2000 || data_int == 2500 || data_int == 5000)
-				CANMsg.baudrate = data_int;
-		break;
-		case CAN_GET_CAN_BR:
-			CAN_SendMessage_Update(CAN_GET_CAN_HB, (float)CANMsg.baudrate);
-		break;
-		
-		case CAN_SET_CAN_HB:
-			if((data_int >= 500 && data <= 1000) || data_int == 0)
-				MotorLimit.can_hb_timeout = data_int;
-		break;
-		case CAN_GET_CAN_HB:
-			CAN_SendMessage_Update(CAN_GET_CAN_HB, (float)MotorLimit.can_hb_timeout);
-		break;
-		
-		/*state parameters*/
-		case CAN_GET_VBUS:
-			CAN_SendMessage_Update(CAN_GET_VBUS, FOC.Vbus_filt);
-		break;
-		
-		case CAN_GET_IBUS:
-			CAN_SendMessage_Update(CAN_GET_IBUS, FOC.Ibus_filt);
-		break;
-		
-		case CAN_GET_IA:
-			CAN_SendMessage_Update(CAN_GET_IA, FOC.Ia);
-		break;
-		
-		case CAN_GET_IB:
-			CAN_SendMessage_Update(CAN_GET_IB, FOC.Ib);
-		break;
-		
-		case CAN_GET_IC:
-			CAN_SendMessage_Update(CAN_GET_IC, FOC.Ic);
-		break;
-		
-		case CAN_GET_ID:
-			CAN_SendMessage_Update(CAN_GET_ID, FOC.Id);
-		break;
-		
-		case CAN_GET_IQ:
-			CAN_SendMessage_Update(CAN_GET_IQ, FOC.Iq);
-		break;
-		
-		case CAN_GET_SPEED1_FILT:
-			CAN_SendMessage_Update(CAN_GET_SPEED1_FILT, OnBoard_Encoder.vel);
-		break;
-		
-		case CAN_GET_POS1_FILT:
-			CAN_SendMessage_Update(CAN_GET_POS1_FILT, OnBoard_Encoder.pos);
-		break;
-
-		case CAN_GET_SPEED2_FILT:
-			CAN_SendMessage_Update(CAN_GET_SPEED2_FILT, External_Encoder.vel);
-		break;
-		
-		case CAN_GET_POS2_FILT:
-			CAN_SendMessage_Update(CAN_GET_POS2_FILT, External_Encoder.pos);
-		break;
-		
-		case CAN_GET_TEMP:
-			CAN_SendMessage_Update(CAN_GET_TEMP, FOC.temp);
-		break;
-
-		case CAN_GET_RS:
-			CAN_SendMessage_Update(CAN_GET_RS, MotorControl.motor_phase_resistance);
-		break;
-
-		case CAN_GET_LD:
-			CAN_SendMessage_Update(CAN_GET_LD, MotorControl.motor_d_inductance);
-		break;
-
-		case CAN_GET_LQ:
-			CAN_SendMessage_Update(CAN_GET_LQ, MotorControl.motor_q_inductance);
-		break;
-
-		case CAN_GET_FLUX:
-			CAN_SendMessage_Update(CAN_GET_FLUX, MotorControl.motor_flux);
-		break;		
-		
-		case CAN_GET_ERROR:
-			CAN_SendMessage_Update(CAN_GET_ERROR, (float)MotorControl.ErrorNow);
-		break;
-		
-		default:break;
 	}
 }
 
@@ -628,17 +279,32 @@ void CAN_SendMessage_Update(CAN_PARAM_ID param_id, float data)
 void CANRxIRQHandler(void)
 {
 	FDCAN_RxHeaderTypeDef FDCAN_RxHeader;
-	CANRx_Msg_TypeDef rx_msg;
+	CANRx_Msg_TypeDef rx_msg = {0};
 	BaseType_t xHigherPriorityTaskWoken = pdFALSE;
-	uint8_t rx_data[8] = {0};
+	uint8_t rx_data[64];
 	
 	if(HAL_FDCAN_GetRxMessage(&hfdcan1, FDCAN_RX_FIFO0, &FDCAN_RxHeader, rx_data) != HAL_OK)
 	{
 		return;
 	}
 
+	if(FDCAN_RxHeader.RxFrameType != FDCAN_DATA_FRAME)
+		return;
+
 	rx_msg.can_id = FDCAN_RxHeader.Identifier;
-	memcpy(rx_msg.can_data, rx_data, sizeof(rx_msg.can_data));
+	if((rx_msg.can_id & 1U) != 0U)
+	{
+		/* Reads accept an empty frame or four ignored bytes. */
+		if(FDCAN_RxHeader.DataLength != FDCAN_DLC_BYTES_0 &&
+		   FDCAN_RxHeader.DataLength != FDCAN_DLC_BYTES_4)
+			return;
+	}
+	else
+	{
+		if(FDCAN_RxHeader.DataLength != FDCAN_DLC_BYTES_4)
+			return;
+		memcpy(rx_msg.can_data, rx_data, sizeof(rx_msg.can_data));
+	}
 	
 	xQueueSendFromISR(CANMsg_QueueHandle, &rx_msg, &xHigherPriorityTaskWoken);
 	portYIELD_FROM_ISR(xHigherPriorityTaskWoken);
@@ -646,11 +312,11 @@ void CANRxIRQHandler(void)
 
 /**
 	* @brief  CAN Tx function   
-			  use ExtId, DLC length 4
+			  standard ID, DLC length 4
  **/
 void CAN_SendMessage(void)
 {
-	FDCAN_TxHeaderTypeDef FDCAN_TxHeader;
+	FDCAN_TxHeaderTypeDef FDCAN_TxHeader = {0};
 	CANRx_Msg_TypeDef rx_msg;
 	uint8_t node_id;
 	uint8_t param_id;
@@ -675,7 +341,7 @@ void CAN_SendMessage(void)
 
 	/*clear error if CAN receiver resumed*/
 	if(MotorControl.ErrorNow == CAN_DisConnect)
-		Set_ErrorNow(No_Error);
+		ModeSwitch_Handle(Clear_Error);
 
 	memcpy(CANMsg.rx_data_u8, rx_msg.can_data, sizeof(CANMsg.rx_data_u8));
 
@@ -695,7 +361,8 @@ void CAN_SendMessage(void)
 	FDCAN_TxHeader.IdType				 = FDCAN_STANDARD_ID;
 	FDCAN_TxHeader.Identifier			 = CANMsg.node_id << 8 | CANMsg.tx_param_id;
 	FDCAN_TxHeader.FDFormat				 = FDCAN_FD_CAN;
-	FDCAN_TxHeader.DataLength			 = 4;
+	FDCAN_TxHeader.DataLength            = FDCAN_DLC_BYTES_4;
+	FDCAN_TxHeader.ErrorStateIndicator   = FDCAN_ESI_ACTIVE;
 	FDCAN_TxHeader.TxFrameType			 = FDCAN_DATA_FRAME;
 	FDCAN_TxHeader.BitRateSwitch		 = FDCAN_BRS_ON;
 	FDCAN_TxHeader.TxEventFifoControl	 = FDCAN_NO_TX_EVENTS;

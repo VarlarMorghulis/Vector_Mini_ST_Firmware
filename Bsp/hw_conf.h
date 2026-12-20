@@ -8,19 +8,14 @@
 #define PWM_TIM_PERIOD			(PWM_TIM_CLOCK / PWM_TIM_FREQ / 2)	
 #define PWM_PERIOD				5e-5f
 
-#define FOC_FREQ				PWM_TIM_FREQ
-#define FOC_PERIOD				1.0f / (float)FOC_FREQ
-
 /*shunt resistor (ohm)*/
 #define SENSING_RES				0.002f
 /*current amplify gain (V/A)*/
 #define CURRENT_AMP_GAIN		10.0f
 /*current sensing factor (adc value/A)*/
 #define SENSING_CURR_FACTOR		(float)(3.3f / 4095.0f / CURRENT_AMP_GAIN / SENSING_RES)
-/*minimum low-side conduction window for the TIM1 current sample*/
+/*Minimum conduction window for peak and valley samples, in TIM1 ticks.*/
 #define CURRENT_RECONSTRUCTION_GUARD	500U
-/*TIM1 CH5 zero-vector trigger and the ODrive-style offset time constant*/
-#define CURRENT_OFFSET_TRIGGER			100U
 #define CURRENT_OFFSET_TAU			0.2f
 
 /*bus voltagge R1 R2 (kohm)*/
@@ -33,10 +28,6 @@
 
 /*MOSFET approximate deadtime (s)*/
 #define MOS_DEADTIME			2.1e-7f
-/*voltage of body diode (V)*/
-#define MOS_VDIODE				0.5f
-
-#define DBC_FACTOR				MOS_DEADTIME / PWM_PERIOD / 1000000000.0f
 
 #define CURRENT_ADC				ADC2
 #define IA_ADC_CHANNEL			JDR1

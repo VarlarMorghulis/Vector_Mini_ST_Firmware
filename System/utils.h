@@ -35,14 +35,6 @@
 
 #define UTILS_LP_MOVING_AVG_APPROX(value, sample, N)  UTILS_LP_FAST(value, sample, 2.0f / ((N) + 1.0f))
 
-typedef struct
-{
-	float state_n,state_n_1,state_n_2;
-	float a0,a1,a2;
-	float b0,b1,b2;
-	float gain0,gain1;
-}IIR_Butterworth_TypeDef;
-
 /**
   * @brief  Constrain value between low and high limits
   **/
@@ -207,30 +199,6 @@ FOC_INLINE void CORDIC_SinCos_Read(float *sin_value, float *cos_value)
 }
 
 /**
-  * @brief  Hardware CORDIC sine calculation (drains both NRES = 1 results)
-  **/
-FOC_INLINE float fast_sin(float theta)
-{
-	int32_t sin_q31;
-	CORDIC_SinCos_Start(theta);
-	(void)CORDIC->RDATA;
-	sin_q31 = (int32_t)CORDIC->RDATA;
-	return (float)sin_q31 * CORDIC_Q31_TO_FLT;
-}
-
-/**
-  * @brief  Hardware CORDIC cosine calculation (drains both NRES = 1 results)
-  **/
-FOC_INLINE float fast_cos(float theta)
-{
-	int32_t cos_q31;
-	CORDIC_SinCos_Start(theta);
-	cos_q31 = (int32_t)CORDIC->RDATA;
-	(void)CORDIC->RDATA;
-	return (float)cos_q31 * CORDIC_Q31_TO_FLT;
-}
-
-/**
   * @brief  Hardware CORDIC simultaneous sine and cosine calculation
   **/
 FOC_INLINE void fast_sincos(float theta, float *sin_value, float *cos_value)
@@ -239,8 +207,6 @@ FOC_INLINE void fast_sincos(float theta, float *sin_value, float *cos_value)
 	CORDIC_SinCos_Read(sin_value, cos_value);
 }
 
-float IIR_Butterworth(float input, IIR_Butterworth_TypeDef *IIR_Butterworth_t);
 float fast_atan2(float y, float x);
-float fast_pow(float x, int y);
 
 #endif

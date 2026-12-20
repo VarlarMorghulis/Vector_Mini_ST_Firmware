@@ -16,7 +16,7 @@
         <TargetCommonOption>
           <Device>STM32G431CBUx</Device>
           <Vendor>STMicroelectronics</Vendor>
-          <PackID>Keil.STM32G4xx_DFP.2.0.0</PackID>
+          <PackID>Keil.STM32G4xx_DFP.2.2.0</PackID>
           <PackURL>https://www.keil.com/pack/</PackURL>
           <Cpu>IRAM(0x20000000-0x20007FFF) IROM(0x8005000-0x801D7FF)  CLOCK(8000000) FPU2 CPUTYPE("Cortex-M4") TZ</Cpu>
           <FlashUtilSpec></FlashUtilSpec>
@@ -1810,7 +1810,7 @@
           <targetInfo name="Vector_Mini_ST"/>
         </targetInfos>
       </package>
-      <package name="STM32G4xx_DFP" schemaVersion="1.7.36" url="https://www.keil.com/pack/" vendor="Keil" version="2.0.0">
+      <package name="STM32G4xx_DFP" schemaVersion="1.7.36" url="https://www.keil.com/pack/" vendor="Keil" version="2.2.0">
         <targetInfos>
           <targetInfo name="Vector_Mini_ST"/>
         </targetInfos>

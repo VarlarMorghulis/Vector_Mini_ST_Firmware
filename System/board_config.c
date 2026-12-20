@@ -17,14 +17,7 @@ void Board_Init(void)
 	HAL_ADCEx_Calibration_Start(&hadc1,ADC_SINGLE_ENDED);
 	HAL_ADCEx_Calibration_Start(&hadc2,ADC_SINGLE_ENDED);
 	
-	/*enable three phase PWM output*/
-	HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_1);
-	HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_2);
-	HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_3);
-	
-	HAL_TIMEx_OCN_Start(&htim1, TIM_CHANNEL_1);
-	HAL_TIMEx_OCN_Start(&htim1, TIM_CHANNEL_2);
-	HAL_TIMEx_OCN_Start(&htim1, TIM_CHANNEL_3);
+	USB_ServiceInit();
 
 	/*enable channel 4 PWM to trigger ADC conversion*/
 	HAL_TIM_PWM_Start(&htim1,TIM_CHANNEL_4);
@@ -38,8 +31,5 @@ void Board_Init(void)
 	/*CAN1 filter init*/
 	FDCAN1_Param_Init();
 
-	/*UART service goes last: UART_Rx/UART_Tx run at AboveNormal and preempt this
-	  Idle-priority task, so the RX DMA must not be armed until every parameter a
-	  command can touch has been initialized above.*/
 	UART_ServiceInit();
 }

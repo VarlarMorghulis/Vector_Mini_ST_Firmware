@@ -10,7 +10,6 @@ typedef struct
     // Step
     float Y;
     float Yd;
-    float Ydd;
 
     float start_position;
     float start_velocity;
@@ -22,6 +21,7 @@ typedef struct
 
     float acc_distance;
 
+    float t_brake;
     float t_acc;
     float t_vel;
     float t_dec;
@@ -36,11 +36,6 @@ extern Traj_TypeDef Traj;
 
 void TRAJ_plan(float position, float start_position, float start_velocity, float Vmax, float Amax, float Dmax);
 void TRAJ_eval(void);
-
-FOC_INLINE bool TRAJ_IsDone(void)
-{
-    return Traj.profile_done;
-}
 
 FOC_INLINE float TRAJ_Get_Y(void)
 {

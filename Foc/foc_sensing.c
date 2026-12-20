@@ -6,11 +6,8 @@
 #include "utils.h"
 #include "foc_errhandle.h"
 
-extern MotorControl_TypeDef MotorControl;
-extern FOC_TypeDef FOC;
 extern MotorLimit_TypeDef MotorLimit;
-
-//#pragma arm section code = "CCMRAMCODE"
+static bool offset_window_valid;
 
 /**
 	* @brief  Bus voltage sensing and calculation
@@ -30,11 +27,7 @@ void Vbus_Update(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl)
 	
 	UTILS_LP_FAST(FOC->Vbus_filt, FOC->Vbus, 0.05f);
 	
-	if(MotorControl->ModeNow == Current_Mode || 
-	   MotorControl->ModeNow == Speed_Mode ||
-	   MotorControl->ModeNow == Position_Mode ||
-	   MotorControl->ModeNow == Calib_Motor_R_L_Flux ||
-	   MotorControl->ModeNow == Calib_EncoderOffset)
+	if(ModeUsesPWM(MotorControl->ModeNow))
 	{
 		/*over voltage protect*/
 		if(FOC->Vbus_filt > MotorLimit.max_vbus)
@@ -65,6 +58,11 @@ void Vbus_Update(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl)
 			undervoltage_count = 0;
 		}
 	}
+	else
+	{
+		overvoltage_count = 0;
+		undervoltage_count = 0;
+	}
 }
 
 /**
@@ -74,14 +72,13 @@ void Vbus_Update(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl)
 void Current_Offset_Update(MotorControl_TypeDef *MotorControl)
 {
 	const float alpha = Current_Ts / CURRENT_OFFSET_TAU;
-	uint32_t ccr_a = TIM1->CCR1;
-	uint32_t ccr_b = TIM1->CCR2;
-	uint32_t ccr_c = TIM1->CCR3;
-
-	/*The V7 sample is valid only while all three upper devices remain on.*/
-	if(ccr_a > CURRENT_OFFSET_TRIGGER &&
-	   ccr_b > CURRENT_OFFSET_TRIGGER &&
-	   ccr_c > CURRENT_OFFSET_TRIGGER)
+	/* CH5 triggers on the down-count. The three conversions span the valley
+	   (3 x 19 ADC clocks x 4 = 228 timer ticks). Check both sides of the
+	   preload transfer, using the same 500-tick guard as the peak sample. */
+	if(offset_window_valid &&
+	   TIM1->CCR1 > CURRENT_RECONSTRUCTION_GUARD &&
+	   TIM1->CCR2 > CURRENT_RECONSTRUCTION_GUARD &&
+	   TIM1->CCR3 > CURRENT_RECONSTRUCTION_GUARD)
 	{
 		MotorControl->A_Offset += ((float)CURRENT_ADC->IA_ADC_CHANNEL - MotorControl->A_Offset) * alpha;
 		MotorControl->B_Offset += ((float)CURRENT_ADC->IB_ADC_CHANNEL - MotorControl->B_Offset) * alpha;
@@ -98,6 +95,14 @@ void Current_Cal(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl)
 {
 	static int overcurrent_count;
 	float ia, ib, ic;
+	uint32_t ccr_a = TIM1->CCR1;
+	uint32_t ccr_b = TIM1->CCR2;
+	uint32_t ccr_c = TIM1->CCR3;
+
+	/* Save the descending half before the controller writes the next duty. */
+	offset_window_valid = ccr_a > CURRENT_RECONSTRUCTION_GUARD &&
+	                      ccr_b > CURRENT_RECONSTRUCTION_GUARD &&
+	                      ccr_c > CURRENT_RECONSTRUCTION_GUARD;
 	
 	/*when actual current is near zero, adc offset is ought to be around 2048.
 	  The window is written as a positive test so that a NaN offset coming from
@@ -118,9 +123,6 @@ void Current_Cal(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl)
 		/*At high duty the phase with the largest compare value has the shortest
 		  low-side conduction interval at the ADC trigger. Reconstruct that phase
 		  from the other two measured phase currents, as in VESC LONGEST_ZERO.*/
-		uint32_t ccr_a = TIM1->CCR1;
-		uint32_t ccr_b = TIM1->CCR2;
-		uint32_t ccr_c = TIM1->CCR3;
 		uint32_t max_ccr = (ccr_a > ccr_b) ? ((ccr_a > ccr_c) ? ccr_a : ccr_c) :
 									((ccr_b > ccr_c) ? ccr_b : ccr_c);
 
@@ -189,4 +191,3 @@ void Temperature_Update(FOC_TypeDef *FOC)
 		Set_ErrorNow(High_Temprature);
 	}
 }
-//#pragma arm section

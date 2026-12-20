@@ -13,13 +13,10 @@
 typedef enum
 {
 	COLOR_NULL,
-	RED,
 	GREEN,
 	BLUE,
-	YELLOW,
 	PURPLE,
 	CYAN,
-	WHITE,
 }COLOR_Type;
 
 /*value of R,G,B channel*/

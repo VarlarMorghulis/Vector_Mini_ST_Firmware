@@ -9,46 +9,16 @@ PID_TypeDef PID_Speed;
 Encoder_TypeDef OnBoard_Encoder,External_Encoder;
 Fluxobserver_TypeDef Fluxobserver;
 Sensorless_TypeDef Sensorless;
-FOC_Profile_TypeDef FOC_Profile;
 
-ModeNow_TypeDef  ModeLast  = Motor_Disable;
+volatile ModeNow_TypeDef ModeLast = Motor_Disable;
 ErrorNow_TypeDef ErrorLast = No_Error;
 extern osThreadId FlashHandle;
-
-#define FOC_CYCLES_TO_US       (1.0e6f / (float)PWM_TIM_CLOCK)
-#define FOC_CYCLES_TO_LOAD_PCT (100.0f * (float)FOC_FREQ / (float)PWM_TIM_CLOCK)
-
-/**
-	* @brief  Enable Cortex-M4 DWT CYCCNT hardware cycle counter
- **/
-static void DWT_CycleCounter_Init(void)
-{
-	CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
-	DWT->CYCCNT = 0U;
-	DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
-}
-
-/**
-	* @brief  Reset FOC20kHzIRQHandler min/max DWT profile statistics
- **/
-void FOC_Profile_Reset(void)
-{
-	FOC_Profile.cycles_last  = 0U;
-	FOC_Profile.cycles_max   = 0U;
-	FOC_Profile.cycles_min   = 0xFFFFFFFFU;
-	FOC_Profile.time_us      = 0.0f;
-	FOC_Profile.time_max_us  = 0.0f;
-	FOC_Profile.cpu_load_pct = 0.0f;
-	FOC_Profile.reset        = 0U;
-}
 
 /**
 	* @brief  Initialize motor control parameters
  **/
 void MotorControl_Init(void)
 {
-	DWT_CycleCounter_Init();
-	FOC_Profile_Reset();
 	CORDIC_SinCos_Init();
 
 	MotorControl.A_Offset = 2048.0f;
@@ -66,18 +36,16 @@ void MotorControl_Init(void)
 	Encoder_SyncPosErrorWindow(&MotorControl, &OnBoard_Encoder, &External_Encoder);
 }
 
-/**
-	* @brief  FOC task, motor control related
-			  use finite state machine
- **/
-void FOC20kHzIRQHandler(void)
+static void FOC_ControlStep(void)
 {
-	const uint32_t dwt_start = DWT->CYCCNT;
 	Encoder_TypeDef *primary_enc = Encoder_GetPrimary(&OnBoard_Encoder, &External_Encoder);
 
 	Vbus_Update(&FOC, &MotorControl);
 	
 	Current_Cal(&FOC, &MotorControl);
+	/* A pending trip must not wait for two SPI transactions. */
+	if(MotorControl.ErrorNow != No_Error && (ModeLast != Motor_Disable || MotorControl.ModeNow != Motor_Disable))
+		return;
 	
 	/*clarke transform*/
 	Clarke_Transform(FOC.Ia, FOC.Ib, FOC.Ic, &FOC.Ialpha, &FOC.Ibeta);
@@ -94,12 +62,11 @@ void FOC20kHzIRQHandler(void)
 	/*park transform consuming Window 2 pre-launched CORDIC cos/sin for current-cycle theta_e*/
 	CORDIC_Park_Transform(FOC.Ialpha, FOC.Ibeta, &FOC.Id, &FOC.Iq);
 
+	if(MotorControl.ErrorNow != No_Error)
+		return;
+
 	switch(MotorControl.ModeNow)
 	{
-		case Motor_Disable:
-			PWM_TurnOnHighSides();
-		break;
-		
 		case Current_Mode:
 			Task_Current_Mode(&FOC, &MotorControl);
 		break;
@@ -128,7 +95,7 @@ void FOC20kHzIRQHandler(void)
 		break;
 		
 		case Set_ZeroPosition:
-			if(!MotorControl.isUseSensorless && primary_enc != NULL)
+			if(!MotorControl.isUseSensorless && primary_enc != NULL && primary_enc->count_in_cpr_prev >= 0)
 			{
 				Task_Set_ZeroPosition(&MotorControl, primary_enc);
 			}
@@ -138,69 +105,44 @@ void FOC20kHzIRQHandler(void)
 			}
 		break;
 		
-		case Default_Param:
-			Param_Return_Default();
-		
-		case Save_Param:
-			Set_ModeNow(Motor_Disable);
-			xTaskResumeFromISR(FlashHandle);
-		break;
-		
-		case Clear_Error:
-			Set_ErrorNow(No_Error);
 		default:break;
 	}
-	
-	if(ModeLast != Motor_Disable && MotorControl.ModeNow == Motor_Disable) 
+}
+
+void FOC20kHzIRQHandler(void)
+{
+	const bool was_running = ModeUsesPWM(ModeLast);
+	FOC_ControlStep();
+
+	/* Include faults raised inside a control/calibration step, even on entry. */
+	const bool trip = MotorControl.ErrorNow != No_Error &&
+	                  (MotorControl.ModeNow != Motor_Disable || ErrorLast == No_Error);
+	if(trip)
 	{
+		if(MotorControl.ModeNow == Position_Mode)
+			MotorControl.pos_ref = FOC.theta_m;
+		Set_ModeNow(Motor_Disable);
+	}
+
+	if(trip || (was_running && !ModeUsesPWM(MotorControl.ModeNow)))
+	{
+		Stop_PWM_Generate();
+		PWM_TurnOnHighSides(); /* Preload the idle sampling window with outputs gated. */
 		Sweep_Abort(SWEEP_DONE_FAULT);
 		Clear_RunningData();
-		Stop_PWM_Generate();
 	}
-	
-	if(ModeLast == Motor_Disable && MotorControl.ModeNow != Motor_Disable)
-	{
+	else if(!was_running && ModeUsesPWM(MotorControl.ModeNow))
 		Start_PWM_Generate();
-	}
-	
+
+	/* Keep the non-driving mode until the Flash task has finished. */
+	if((MotorControl.ModeNow == Save_Param || MotorControl.ModeNow == Default_Param) &&
+	   ModeLast != MotorControl.ModeNow)
+		vTaskNotifyGiveFromISR(FlashHandle, NULL);
+
 	Detect_Mode_Error_Change();
-	
-	/*Any fault must drop the excitation immediately, not at the next host poll.*/
-	if(MotorControl.ErrorNow != No_Error && Sweep.active)
-		Sweep_Abort(SWEEP_DONE_FAULT);
-	
 	ModeLast  = MotorControl.ModeNow;
 	ErrorLast = MotorControl.ErrorNow;
-	
-	MotorControl.ModeNow_f = MotorControl.ModeNow;
-	MotorControl.ErrorNow_f = MotorControl.ErrorNow;
 
 	/* Capture one coherent Vector Link waveform sample every 20 FOC cycles. */
 	USB_StreamCaptureIRQ();
-
-	{
-		uint32_t elapsed = DWT->CYCCNT - dwt_start;
-
-		if(FOC_Profile.reset != 0U)
-		{
-			FOC_Profile.cycles_max  = 0U;
-			FOC_Profile.cycles_min  = 0xFFFFFFFFU;
-			FOC_Profile.time_max_us = 0.0f;
-			FOC_Profile.reset       = 0U;
-		}
-
-		FOC_Profile.cycles_last  = elapsed;
-		FOC_Profile.time_us      = (float)elapsed * FOC_CYCLES_TO_US;
-		FOC_Profile.cpu_load_pct = (float)elapsed * FOC_CYCLES_TO_LOAD_PCT;
-
-		if(elapsed > FOC_Profile.cycles_max)
-		{
-			FOC_Profile.cycles_max  = elapsed;
-			FOC_Profile.time_max_us = FOC_Profile.time_us;
-		}
-		if(elapsed < FOC_Profile.cycles_min)
-		{
-			FOC_Profile.cycles_min = elapsed;
-		}
-	}
 }

@@ -80,13 +80,15 @@ void Param_Return_Default(void)
 	MotorLimit.max_phase_current 		= 10.0f;
 	MotorLimit.min_vbus 				= 13.0f;
 	MotorLimit.max_vbus 				= 45.0f;	/*parameter table default for Max DC Input*/
-	MotorLimit.max_speed 				= 300.0f * _2PI;
+	MotorLimit.max_speed 				= 200.0f * _2PI;
 	MotorLimit.max_temp 				= 90.0f;
 	MotorLimit.can_hb_timeout 			= 0;
 
 	/*closed-loop bandwidth sweep settings; RAM only, mirroring the analysis
 	  section of the Vector Link parameter table*/
-	Sweep.iq_dc							= 5.0f;
+	Sweep.id_dc							= 0.0f;
+	Sweep.id_amp						= 1.0f;
+	Sweep.iq_dc							= 0.0f;
 	Sweep.iq_amp						= 1.0f;
 	Sweep.spd_dc						= 0.0f;
 	Sweep.spd_amp						= 0.0f;
@@ -101,6 +103,7 @@ void Param_Return_Default(void)
 	Sweep.spd_settle					= 5U;
 	Sweep.spd_integ						= 10U;
 
+	FOC_UpdateCurrentPI(&MotorControl);
 	Encoder_SyncPosErrorWindow(&MotorControl, &OnBoard_Encoder, &External_Encoder);
 
 	MotorControl.ModeNow = Save_Param;
@@ -284,6 +287,11 @@ void Param_Download(void)
 			
 		MotorLimit.can_hb_timeout 			= (int32_t)InterfaceParam.can_hb_timeout;
 
+		if(MotorControl.id_Kp <= 0.0f && MotorControl.id_Ki <= 0.0f &&
+		   MotorControl.iq_Kp <= 0.0f && MotorControl.iq_Ki <= 0.0f)
+		{
+			FOC_UpdateCurrentPI(&MotorControl);
+		}
 		Encoder_SyncPosErrorWindow(&MotorControl, &OnBoard_Encoder, &External_Encoder);
 	}
 }

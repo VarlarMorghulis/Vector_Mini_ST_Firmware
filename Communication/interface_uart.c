@@ -6,12 +6,9 @@
 #include "encoder.h"
 #include "foc_algorithm.h"
 #include "foc_errhandle.h"
-#include "foc_param.h"
-#include "interface_can.h"
 #include "interface_usb.h"
 #include "parameter_catalog.h"
 #include "protocol.h"
-#include "utils.h"
 #include <string.h>
 
 #define UART_RX_DMA_BUFFER_LEN      256U
@@ -42,11 +39,9 @@ static UART_ServiceState_TypeDef UART_State;
 static uint8_t UART_RxDmaBuffer[UART_RX_DMA_BUFFER_LEN];
 
 extern MotorControl_TypeDef MotorControl;
-extern MotorLimit_TypeDef MotorLimit;
 extern Encoder_TypeDef OnBoard_Encoder;
 extern Encoder_TypeDef External_Encoder;
 extern FOC_TypeDef FOC;
-extern CANMsg_TypeDef CANMsg;
 extern osMessageQId UART_TxEvent_QueueHandle;
 extern osSemaphoreId UART_TxDone_SemaphoreHandle;
 extern StreamBufferHandle_t UART_RxStreamBufferHandle;
@@ -59,7 +54,6 @@ static const UART_ParamDesc_TypeDef UART_ParamTable[] =
 	{UART_POS_SET, "pos_set", "r", 2U, true, false},
 	{UART_NODE_ID, "can_id", "", 0U, true, true},
 	{UART_POLEPARIS, "pol", "", 0U, true, true},
-	{UART_ENCODER_STATE, "enc_state", "", 0U, true, true},
 	{UART_CURRENT_CAL, "i_cal", "A", 2U, true, false},
 	{UART_CURRENT_LIMIT, "i_out_limit", "A", 2U, true, false},
 	{UART_SPEED_LIMIT, "spd_out_limit", "Turns/s", 1U, true, false},
@@ -69,10 +63,8 @@ static const UART_ParamDesc_TypeDef UART_ParamTable[] =
 	{UART_SPEED_KI, "spd_ki", "", 2U, true, false},
 	{UART_POS_ACC, "pos_acc", "r/(s*s)", 2U, true, false},
 	{UART_POS_DEC, "pos_dec", "r/(s*s)", 2U, true, false},
-	{UART_POS_MAXSPEED, "pos_maxspd", "r/s", 2U, true, false},
 	{UART_POS_KP, "pos_kp", "", 2U, true, false},
 	{UART_POS_KD, "pos_kd", "", 2U, true, false},
-	{UART_COGGING, "cogging", "", 0U, true, true},
 	{UART_CAN_BR, "can_br", "kbps", 0U, true, true},
 	{UART_CAN_HB, "can_hb", "ms", 0U, true, true},
 	{UART_VBUS, "vbus", "V", 2U, false, false},
@@ -124,9 +116,9 @@ static const UART_ParamDesc_TypeDef UART_ParamTable[] =
 	{UART_CURRENT_BANDWIDTH, "current_bw", "Hz", 0U, true, true},
 	{UART_SPEED_RAMP_ENABLE, "ramp_en", "", 0U, true, true},
 	{UART_POS_ZERO_POINT, "pos_zero", "Turns", 3U, true, false},
-	{UART_OFF_A, "off_a", "ADC", 0U, false, true},
-	{UART_OFF_B, "off_b", "ADC", 0U, false, true},
-	{UART_OFF_C, "off_c", "ADC", 0U, false, true}
+	{UART_FW_MAX_CURRENT, "fw_max_current", "A", 1U, true, false},
+	{UART_FW_MARGIN, "fw_margin", "", 2U, true, false},
+	{UART_FW_BW, "fw_bw", "rad/s", 1U, true, false}
 };
 
 static bool UART_VectorLinkParamId(UART_PARAM_ID id, uint16_t *param_id)
@@ -136,7 +128,7 @@ static bool UART_VectorLinkParamId(UART_PARAM_ID id, uint16_t *param_id)
 	switch(id)
 	{
 		case UART_MODE: *param_id = VL_PARAM_MODE; break;
-		case UART_CURRENT_SET: *param_id = VL_PARAM_MOTOR_CONTROL_IQ_REF; break;
+		case UART_CURRENT_SET: *param_id = VL_PARAM_MOTOR_CONTROL_IS_REF; break;
 		case UART_SPEED_SET: *param_id = VL_PARAM_MOTOR_CONTROL_SPEED_REF; break;
 		case UART_POS_SET: *param_id = VL_PARAM_MOTOR_CONTROL_POS_REF; break;
 		case UART_NODE_ID: *param_id = VL_PARAM_CANMSG_NODE_ID; break;
@@ -189,6 +181,9 @@ static bool UART_VectorLinkParamId(UART_PARAM_ID id, uint16_t *param_id)
 		case UART_IQ_KI: *param_id = VL_PARAM_MOTOR_CONTROL_IQ_KI; break;
 		case UART_CURRENT_BANDWIDTH: *param_id = VL_PARAM_MOTOR_CONTROL_CURRENT_BANDWIDTH; break;
 		case UART_SPEED_RAMP_ENABLE: *param_id = VL_PARAM_MOTOR_CONTROL_IS_USE_SPEED_RAMP; break;
+		case UART_FW_MAX_CURRENT: *param_id = VL_PARAM_MOTOR_CONTROL_FW_MAX_CURRENT; break;
+		case UART_FW_MARGIN: *param_id = VL_PARAM_MOTOR_CONTROL_FW_MARGIN; break;
+		case UART_FW_BW: *param_id = VL_PARAM_MOTOR_CONTROL_FW_BW; break;
 		case UART_POS_ZERO_POINT: *param_id = VL_PARAM_EXTERNAL_ENCODER_ZERO_COUNT; break;
 		default: return false;
 	}
@@ -378,34 +373,12 @@ static void UART_SetResponse(const char *text)
 }
 
 /**
-	* @brief  Return true when a float carries an exact integer command value
-	* @param  value: float value
-	* @param  out: converted integer output
-	* @retval true when the value is integer-like
- **/
-static bool UART_ToInt(float value, int32_t *out)
-{
-	int32_t int_value;
-
-	if(out == NULL || value != value)
-		return false;
-
-	int_value = (int32_t)value;
-	if((float)int_value != value)
-		return false;
-
-	*out = int_value;
-	return true;
-}
-
-/**
 	* @brief  Decode one text number without using libc conversion helpers
 	* @param  text: first number character
 	* @param  value: parsed float output
-	* @param  is_float: true when a decimal point was present
 	* @retval true when the text is a valid decimal number
  **/
-static bool UART_ParseNumber(const char *text, float *value, bool *is_float)
+static bool UART_ParseNumber(const char *text, float *value)
 {
 	float result = 0.0f;
 	float frac_scale = 0.1f;
@@ -413,7 +386,7 @@ static bool UART_ParseNumber(const char *text, float *value, bool *is_float)
 	bool have_digit = false;
 	bool decimal_seen = false;
 
-	if(text == NULL || value == NULL || is_float == NULL)
+	if(text == NULL || value == NULL)
 		return false;
 
 	if(*text == '-')
@@ -456,83 +429,7 @@ static bool UART_ParseNumber(const char *text, float *value, bool *is_float)
 		return false;
 
 	*value = negative ? -result : result;
-	*is_float = decimal_seen;
 	return true;
-}
-
-/**
-	* @brief  Check whether encoder topology can be changed safely
-	* @retval true when the motor is not in a running closed-loop mode
- **/
-static bool UART_CanChangeEncoder(void)
-{
-	return MotorControl.ModeNow != Current_Mode &&
-		   MotorControl.ModeNow != Speed_Mode &&
-		   MotorControl.ModeNow != Position_Mode;
-}
-
-/**
-	* @brief  Set encoder state from the legacy encoded integer value
-	* @param  data: encoded encoder state value
-	* @retval UART receive error state
- **/
-static UARTRXError_TypeDef UART_SetEncoderState(int32_t data)
-{
-	int32_t enc1_type;
-	int32_t enc1_enable;
-	int32_t enc2_type;
-	int32_t enc2_enable;
-
-	if(!UART_CanChangeEncoder())
-		return UART_WRITE_INVALID;
-
-	enc2_enable = data % 10;
-	data /= 10;
-	enc2_type = data % 10;
-	data /= 10;
-	enc1_enable = data % 10;
-	data /= 10;
-	enc1_type = data % 10;
-
-	if(enc1_type != 0)
-		return UART_DATA_OUT_OF_RANGE;
-	if(enc1_enable != 0 && enc1_enable != 1)
-		return UART_DATA_OUT_OF_RANGE;
-	if(enc2_type < 0 || enc2_type > 2)
-		return UART_DATA_OUT_OF_RANGE;
-	if(enc2_enable != 0 && enc2_enable != 1)
-		return UART_DATA_OUT_OF_RANGE;
-
-	OnBoard_Encoder.type = TLE5012B;
-	OnBoard_Encoder.enable = (enc1_enable == 0) ? ENCODER_DISABLE : ENCODER_ENABLE;
-	External_Encoder.type = (Encoder_Type)enc2_type;
-	External_Encoder.enable = (enc2_enable == 0) ? ENCODER_DISABLE : ENCODER_ENABLE;
-	Encoder_ParamInit(&External_Encoder);
-
-	return UART_NO_ERROR;
-}
-
-/**
-	* @brief  Format encoder state text with the lightweight UART formatter
- **/
-static void UART_FormatEncoderState(void)
-{
-	const char *enc2_type = "TLE5012B";
-
-	if(External_Encoder.type == MT6816)
-		enc2_type = "MT6816";
-	else if(External_Encoder.type == MT6701)
-		enc2_type = "MT6701";
-
-	UART_State.tx_len = 0U;
-	uart_append_str("enc1_type=TLE5012B-");
-	uart_append_str((OnBoard_Encoder.enable == ENCODER_ENABLE) ? "Enable" : "Disable");
-	uart_append_str(".\r\nenc2_type=");
-	uart_append_str(enc2_type);
-	uart_append_char('-');
-	uart_append_str((External_Encoder.enable == ENCODER_ENABLE) ? "Enable" : "Disable");
-	uart_append_str(".\r\n");
-	UART_State.tx_str[UART_State.tx_len] = '\0';
 }
 
 /**
@@ -551,26 +448,6 @@ static UARTRXError_TypeDef UART_ReadValue(UART_PARAM_ID id, float *value)
 
 	switch(id)
 	{
-		case UART_MODE: *value = (float)MotorControl.ModeNow; return UART_NO_ERROR;
-		case UART_CURRENT_SET: *value = MotorControl.iq_ref; return UART_NO_ERROR;
-		case UART_SPEED_SET: *value = MotorControl.speed_ref * ONE_BY_2PI; return UART_NO_ERROR;
-		case UART_POS_SET: *value = MotorControl.pos_ref * ONE_BY_2PI; return UART_NO_ERROR;
-		case UART_NODE_ID: *value = (float)CANMsg.node_id; return UART_NO_ERROR;
-		case UART_POLEPARIS: *value = (float)MotorControl.motor_pole_pairs; return UART_NO_ERROR;
-		case UART_CURRENT_CAL: *value = MotorControl.calib_current; return UART_NO_ERROR;
-		case UART_CURRENT_LIMIT: *value = MotorControl.current_output_limit; return UART_NO_ERROR;
-		case UART_SPEED_LIMIT: *value = MotorControl.speed_output_limit * ONE_BY_2PI; return UART_NO_ERROR;
-		case UART_SPEED_ACC: *value = MotorControl.speed_Acc * ONE_BY_2PI; return UART_NO_ERROR;
-		case UART_SPEED_DEC: *value = MotorControl.speed_Dec * ONE_BY_2PI; return UART_NO_ERROR;
-		case UART_SPEED_KP: *value = MotorControl.speed_Kp; return UART_NO_ERROR;
-		case UART_SPEED_KI: *value = MotorControl.speed_Ki; return UART_NO_ERROR;
-		case UART_POS_ACC: *value = MotorControl.pos_Acc * ONE_BY_2PI; return UART_NO_ERROR;
-		case UART_POS_DEC: *value = MotorControl.pos_Dec * ONE_BY_2PI; return UART_NO_ERROR;
-		case UART_POS_MAXSPEED: *value = MotorControl.speed_output_limit * ONE_BY_2PI; return UART_NO_ERROR;
-		case UART_POS_KP: *value = MotorControl.pos_Kp; return UART_NO_ERROR;
-		case UART_POS_KD: *value = MotorControl.pos_Kd; return UART_NO_ERROR;
-		case UART_CAN_BR: *value = (float)CANMsg.baudrate; return UART_NO_ERROR;
-		case UART_CAN_HB: *value = (float)MotorLimit.can_hb_timeout; return UART_NO_ERROR;
 		case UART_VBUS: *value = FOC.Vbus_filt; return UART_NO_ERROR;
 		case UART_IBUS: *value = FOC.Ibus_filt; return UART_NO_ERROR;
 		case UART_IA: *value = FOC.Ia; return UART_NO_ERROR;
@@ -583,13 +460,6 @@ static UARTRXError_TypeDef UART_ReadValue(UART_PARAM_ID id, float *value)
 		case UART_SPEED2_FILT: *value = External_Encoder.vel; return UART_NO_ERROR;
 		case UART_POS2_FILT: *value = External_Encoder.pos; return UART_NO_ERROR;
 		case UART_TEMP: *value = FOC.temp; return UART_NO_ERROR;
-		case UART_RS: *value = MotorControl.motor_phase_resistance * 1000.0f; return UART_NO_ERROR;
-		case UART_LD: *value = MotorControl.motor_d_inductance * 1000000.0f; return UART_NO_ERROR;
-		case UART_LQ: *value = MotorControl.motor_q_inductance * 1000000.0f; return UART_NO_ERROR;
-		case UART_FLUX: *value = MotorControl.motor_flux * 1000.0f; return UART_NO_ERROR;
-		case UART_OFF_A: *value = MotorControl.A_Offset; return UART_NO_ERROR;
-		case UART_OFF_B: *value = MotorControl.B_Offset; return UART_NO_ERROR;
-		case UART_OFF_C: *value = MotorControl.C_Offset; return UART_NO_ERROR;
 		case UART_ERROR: *value = (float)MotorControl.ErrorNow; return UART_NO_ERROR;
 		default: return UART_UNKNOWNED_PARAM;
 	}
@@ -599,173 +469,22 @@ static UARTRXError_TypeDef UART_ReadValue(UART_PARAM_ID id, float *value)
 	* @brief  Write one UART text parameter after validation
 	* @param  id: parameter id
 	* @param  value: value in UI units
-	* @param  is_float: true when command text used a decimal point
 	* @retval UART receive error state
  **/
-static UARTRXError_TypeDef UART_WriteValue(UART_PARAM_ID id, float value, bool is_float)
+static UARTRXError_TypeDef UART_WriteValue(UART_PARAM_ID id, float value)
 {
-	int32_t data_int;
 	uint16_t param_id;
-	if(UART_VectorLinkParamId(id, &param_id))
-	{
-		(void)is_float;
-		if(id == UART_CURRENT_SET)
-			ModeSwitch_Handle(Current_Mode);
-		else if(id == UART_SPEED_SET)
-			ModeSwitch_Handle(Speed_Mode);
-		else if(id == UART_POS_SET)
-			ModeSwitch_Handle(Position_Mode);
-		return VectorLink_WriteParameter(param_id, value) == VL_STATUS_OK ? UART_NO_ERROR : UART_DATA_OUT_OF_RANGE;
-	}
-
-	switch(id)
-	{
-		case UART_MODE:
-			if(is_float || !UART_ToInt(value, &data_int))
-				return UART_DATA_INVALID;
-			if(data_int < 0 || data_int > (int32_t)MODE_NUM)
-				return UART_DATA_OUT_OF_RANGE;
-			ModeSwitch_Handle((ModeNow_TypeDef)data_int);
-			return UART_NO_ERROR;
-
-		case UART_CURRENT_SET:
-			ModeSwitch_Handle(Current_Mode);
-			if(fast_abs(value) > MotorLimit.max_phase_current)
-				return UART_DATA_OUT_OF_RANGE;
-			MotorControl.is_ref = value;
-			return UART_NO_ERROR;
-
-		case UART_SPEED_SET:
-			ModeSwitch_Handle(Speed_Mode);
-			if(fast_abs(value) > MotorLimit.max_speed * ONE_BY_2PI)
-				return UART_DATA_OUT_OF_RANGE;
-			MotorControl.speed_ref = value * _2PI;
-			return UART_NO_ERROR;
-
-		case UART_POS_SET:
-			ModeSwitch_Handle(Position_Mode);
-			MotorControl.pos_ref = value * _2PI;
-			return UART_NO_ERROR;
-
-		case UART_NODE_ID:
-			if(is_float || !UART_ToInt(value, &data_int))
-				return UART_DATA_INVALID;
-			if(data_int < 0 || data_int > 7)
-				return UART_DATA_OUT_OF_RANGE;
-			CANMsg.node_id = (uint8_t)data_int;
-			return UART_NO_ERROR;
-
-		case UART_POLEPARIS:
-			if(is_float || !UART_ToInt(value, &data_int))
-				return UART_DATA_INVALID;
-			if(data_int < 2 || data_int > 30)
-				return UART_DATA_OUT_OF_RANGE;
-			MotorControl.motor_pole_pairs = data_int;
-			return UART_NO_ERROR;
-
-		case UART_ENCODER_STATE:
-			if(is_float || !UART_ToInt(value, &data_int))
-				return UART_DATA_INVALID;
-			return UART_SetEncoderState(data_int);
-
-		case UART_CURRENT_CAL:
-			if(value < 0.0f || value > 30.0f)
-				return UART_DATA_OUT_OF_RANGE;
-			MotorControl.calib_current = value;
-			return UART_NO_ERROR;
-
-		case UART_CURRENT_LIMIT:
-			if(value < 0.1f || value > 40.0f)
-				return UART_DATA_OUT_OF_RANGE;
-			MotorControl.current_output_limit = value;
-			return UART_NO_ERROR;
-
-		case UART_SPEED_LIMIT:
-			if(value < 0.0f || value > 400.0f)
-				return UART_DATA_OUT_OF_RANGE;
-			MotorControl.speed_output_limit = value * _2PI;
-			return UART_NO_ERROR;
-
-		case UART_SPEED_ACC:
-			if(value < 0.0f || value > 1000.0f)
-				return UART_DATA_OUT_OF_RANGE;
-			MotorControl.speed_Acc = value * _2PI;
-			return UART_NO_ERROR;
-
-		case UART_SPEED_DEC:
-			if(value < 0.0f || value > 1000.0f)
-				return UART_DATA_OUT_OF_RANGE;
-			MotorControl.speed_Dec = value * _2PI;
-			return UART_NO_ERROR;
-
-		case UART_SPEED_KP:
-			if(value < 0.01f || value > 2.0f)
-				return UART_DATA_OUT_OF_RANGE;
-			MotorControl.speed_Kp = value;
-			return UART_NO_ERROR;
-
-		case UART_SPEED_KI:
-			if(value < 0.0f || value > 2.0f)
-				return UART_DATA_OUT_OF_RANGE;
-			MotorControl.speed_Ki = value;
-			return UART_NO_ERROR;
-
-		case UART_POS_ACC:
-			if(value < 0.0f || value > 200.0f)
-				return UART_DATA_OUT_OF_RANGE;
-			MotorControl.pos_Acc = value * _2PI;
-			return UART_NO_ERROR;
-
-		case UART_POS_DEC:
-			if(value < 0.0f || value > 200.0f)
-				return UART_DATA_OUT_OF_RANGE;
-			MotorControl.pos_Dec = value * _2PI;
-			return UART_NO_ERROR;
-
-		case UART_POS_MAXSPEED:
-			if(value < 0.0f || value > MotorLimit.max_speed * ONE_BY_2PI)
-				return UART_DATA_OUT_OF_RANGE;
-			MotorControl.speed_output_limit = value * _2PI;
-			return UART_NO_ERROR;
-
-		case UART_POS_KP:
-			if(value < 0.01f || value > 1.0f)
-				return UART_DATA_OUT_OF_RANGE;
-			MotorControl.pos_Kp = value;
-			return UART_NO_ERROR;
-
-		case UART_POS_KD:
-			if(value < 0.0f || value > 5.0f)
-				return UART_DATA_OUT_OF_RANGE;
-			MotorControl.pos_Kd = value;
-			return UART_NO_ERROR;
-
-		case UART_COGGING:
-			return UART_NO_ERROR;
-
-		case UART_CAN_BR:
-			if(is_float || !UART_ToInt(value, &data_int))
-				return UART_DATA_INVALID;
-			if(data_int != 100 && data_int != 125 && data_int != 200 && data_int != 250 &&
-			   data_int != 500 && data_int != 1000 && data_int != 2000 &&
-			   data_int != 2500 && data_int != 5000)
-				return UART_DATA_OUT_OF_RANGE;
-			CANMsg.baudrate = (uint32_t)data_int;
-			return UART_NO_ERROR;
-
-		case UART_CAN_HB:
-			if(is_float || !UART_ToInt(value, &data_int))
-				return UART_DATA_INVALID;
-			if(data_int != 0 && (data_int < 500 || data_int > 1000))
-				return UART_DATA_OUT_OF_RANGE;
-			MotorLimit.can_hb_timeout = (uint32_t)data_int;
-			return UART_NO_ERROR;
-
-		default:
-			if(UART_FindParam(id) == NULL)
-				return UART_UNKNOWNED_PARAM;
-			return UART_WRITE_INVALID;
-	}
+	if(!UART_VectorLinkParamId(id, &param_id))
+		return UART_WRITE_INVALID;
+	if(VectorLink_WriteParameter(param_id, value) != VL_STATUS_OK)
+		return UART_DATA_OUT_OF_RANGE;
+	if(id == UART_CURRENT_SET)
+		ModeSwitch_Handle(Current_Mode);
+	else if(id == UART_SPEED_SET)
+		ModeSwitch_Handle(Speed_Mode);
+	else if(id == UART_POS_SET)
+		ModeSwitch_Handle(Position_Mode);
+	return UART_NO_ERROR;
 }
 
 /**
@@ -817,7 +536,6 @@ static void UART_ProcessLine(char *line)
 	uint8_t pos = 0U;
 	char *value_text;
 	float value;
-	bool is_float = false;
 	UARTRXError_TypeDef result;
 
 	if(line == NULL || USB_IsApplicationActive())
@@ -858,18 +576,13 @@ static void UART_ProcessLine(char *line)
 			UART_SetErrorResponse(UART_SYNTAX_ERROR);
 			return;
 		}
-		if(id == UART_ENCODER_STATE)
-			UART_FormatEncoderState();
-		else
+		result = UART_ReadValue(id, &value);
+		if(result != UART_NO_ERROR)
 		{
-			result = UART_ReadValue(id, &value);
-			if(result != UART_NO_ERROR)
-			{
-				UART_SetErrorResponse(result);
-				return;
-			}
-			UART_FormatReadResponse(desc, value);
+			UART_SetErrorResponse(result);
+			return;
 		}
+		UART_FormatReadResponse(desc, value);
 		UART_PostMessage();
 		return;
 	}
@@ -899,13 +612,13 @@ static void UART_ProcessLine(char *line)
 	}
 
 	value_text = &line[pos];
-	if(!UART_ParseNumber(value_text, &value, &is_float))
+	if(!UART_ParseNumber(value_text, &value))
 	{
 		UART_SetErrorResponse(UART_DATA_INVALID);
 		return;
 	}
 
-	result = UART_WriteValue(id, value, is_float);
+	result = UART_WriteValue(id, value);
 	if(result == UART_NO_ERROR)
 		UART_SetResponse("Write Success!\r\n");
 	else

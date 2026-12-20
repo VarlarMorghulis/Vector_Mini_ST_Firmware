@@ -110,12 +110,6 @@ void Set_RGB_BreathingColor(COLOR_Type color_type)
 			RGB.B = 0;
 		break;
 		
-		case RED:
-			RGB.R = brightness >= 0 ? brightness : 0;
-			RGB.G = 0;
-			RGB.B = 0;	
-		break;
-		
 		case GREEN:
 			RGB.R = 0;
 			RGB.G = brightness >= 0 ? brightness : 0;
@@ -128,12 +122,6 @@ void Set_RGB_BreathingColor(COLOR_Type color_type)
 			RGB.B = brightness >= 0 ? brightness : 0;
 		break;
 		
-		case YELLOW:
-			RGB.R = brightness >= 0 ? brightness : 0;
-			RGB.G = brightness >= 0 ? brightness : 0;
-			RGB.B = 0;
-		break;
-		
 		case PURPLE:
 			RGB.R = brightness >= 0 ? brightness : 0;
 			RGB.G = 0;
@@ -142,12 +130,6 @@ void Set_RGB_BreathingColor(COLOR_Type color_type)
 		
 		case CYAN:
 			RGB.R = 0;
-			RGB.G = brightness >= 0 ? brightness : 0;
-			RGB.B = brightness >= 0 ? brightness : 0;
-		break;
-		
-		case WHITE:
-			RGB.R = brightness >= 0 ? brightness : 0;
 			RGB.G = brightness >= 0 ? brightness : 0;
 			RGB.B = brightness >= 0 ? brightness : 0;
 		break;

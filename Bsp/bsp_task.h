@@ -3,7 +3,6 @@
 
 #include "common_inc.h"
 
-extern osMessageQId CANMsg_QueueHandle;
 extern osMessageQId USB_TxEvent_QueueHandle;
 
 /**
@@ -11,7 +10,6 @@ extern osMessageQId USB_TxEvent_QueueHandle;
   **/
 void Task_LED_ModeSetting(void);
 void Task_RGB_ModeSetting(void);
-void Task_Encoder_ServiceLoop(void);
 void Task_CAN_ServiceLoop(void);
 void Task_CAN_SendMessage(void);
 void Task_UART_RxLoop(void);

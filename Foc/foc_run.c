@@ -3,12 +3,10 @@
 #include "common_inc.h"
 #include "foc_sweep.h"
 
-extern MotorLimit_TypeDef MotorLimit;
-extern ModeNow_TypeDef ModeLast;
+extern volatile ModeNow_TypeDef ModeLast;
 
 #define POSITION_SETTLE_SPEED         (0.05f * _2PI) /* 0.05 mechanical Turns/s */
 #define POSITION_EXIT_WINDOW_FACTOR   4.0f
-#define POSITION_MIN_CORRECTION_SPEED (0.02f * _2PI) /* 0.02 mechanical Turns/s */
 #define POSITION_TARGET_SETTLE_CYCLES 100U           /* 20 ms at the 5 kHz position loop */
 
 typedef struct
@@ -39,9 +37,6 @@ static void Position_LatchTarget(PositionLoopState *state,
 	{
 		state->pending_target = MotorControl->pos_ref;
 		state->target_settle_count = 0U;
-		/*The communication layer may set this flag before the target is stable.*/
-		MotorControl->posTrajUpdated = false;
-		MotorControl->isReachTargetPos = false;
 	}
 	else if(state->target_settle_count < POSITION_TARGET_SETTLE_CYCLES)
 	{
@@ -53,51 +48,41 @@ static void Position_LatchTarget(PositionLoopState *state,
 	{
 		state->target = state->pending_target;
 		MotorControl->posTrajUpdated = true;
-		MotorControl->isReachTargetPos = false;
 	}
 }
 
 static void Position_UpdateReference(PositionLoopState *state,
 	FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, PID_TypeDef *PID)
 {
-	float target_error = state->target - FOC->theta_m;
-	float abs_target_error = fast_abs(target_error);
-	float exit_window = MotorControl->pos_error_window * POSITION_EXIT_WINDOW_FACTOR;
-
-	/*Only regenerate after an already reached target is disturbed.*/
-	if(MotorControl->isReachTargetPos && abs_target_error > exit_window)
-	{
-		MotorControl->isReachTargetPos = false;
-		MotorControl->posTrajUpdated = true;
-	}
-
-	/*Zero motion limits select direct holding and avoid planner division by zero.*/
+	/*Only mode entry and a new latched target start a profile.*/
 	if(MotorControl->pos_Acc <= 0.0f ||
 	   MotorControl->pos_Dec <= 0.0f ||
 	   MotorControl->speed_output_limit <= 0.0f)
 	{
-		MotorControl->posTrajUpdated = false;
+		Traj.profile_done = true;
+	}
+	else if(MotorControl->posTrajUpdated)
+	{
+		TRAJ_plan(state->target, FOC->theta_m, FOC->vel_m,
+				  MotorControl->speed_output_limit,
+				  MotorControl->pos_Acc, MotorControl->pos_Dec);
+	}
+	MotorControl->posTrajUpdated = false;
+
+	if(Traj.profile_done)
+	{
+		/*Hold the target through disturbances with zero velocity feed-forward.*/
 		MotorControl->pos_Shadow = state->target;
 		MotorControl->speed_Shadow = 0.0f;
 	}
 	else
 	{
-		if(MotorControl->posTrajUpdated)
-		{
-			MotorControl->posTrajUpdated = false;
-			TRAJ_plan(state->target, FOC->theta_m, FOC->vel_m,
-					  MotorControl->speed_output_limit,
-					  MotorControl->pos_Acc, MotorControl->pos_Dec);
-		}
-
 		TRAJ_eval();
 		MotorControl->pos_Shadow = TRAJ_Get_Y();
 		MotorControl->speed_Shadow = TRAJ_Get_Yd();
 	}
 
 	float pos_err = MotorControl->pos_Shadow - FOC->theta_m;
-	float abs_pos_err = fast_abs(pos_err);
-	float abs_speed_shadow = fast_abs(MotorControl->speed_Shadow);
 	float pos_p_output = MotorControl->pos_Kp * pos_err;
 	/*D acts on tracking error velocity, preserving the trajectory feed-forward.*/
 	float pos_d_output = MotorControl->pos_Kd *
@@ -106,22 +91,14 @@ static void Position_UpdateReference(PositionLoopState *state,
 	PID->ref_value = constrain(PID->ref_value,
 		-MotorControl->speed_output_limit, MotorControl->speed_output_limit);
 
-	/*Keep enough return speed to overcome static friction outside the window.*/
-	if(abs_speed_shadow < POSITION_SETTLE_SPEED &&
-	   abs_pos_err > MotorControl->pos_error_window &&
-	   fast_abs(PID->ref_value) < POSITION_MIN_CORRECTION_SPEED)
-	{
-		PID->ref_value = copy_sign(POSITION_MIN_CORRECTION_SPEED, pos_err);
-	}
-
-	/*Crossing the position window alone does not mean arrival.*/
-	if(!MotorControl->posTrajUpdated &&
-	   abs_speed_shadow <= POSITION_SETTLE_SPEED &&
-	   abs_target_error <= MotorControl->pos_error_window &&
-	   fast_abs(FOC->vel_m) <= POSITION_SETTLE_SPEED)
-	{
+	/*Arrival hysteresis only affects status, never the reference.*/
+	float abs_target_error = fast_abs(state->target - FOC->theta_m);
+	if(!Traj.profile_done || state->target_settle_count < POSITION_TARGET_SETTLE_CYCLES ||
+	   abs_target_error > MotorControl->pos_error_window * POSITION_EXIT_WINDOW_FACTOR)
+		MotorControl->isReachTargetPos = false;
+	else if(abs_target_error <= MotorControl->pos_error_window &&
+	        fast_abs(FOC->vel_m) <= POSITION_SETTLE_SPEED)
 		MotorControl->isReachTargetPos = true;
-	}
 }
 
 /**
@@ -131,13 +108,17 @@ static void Position_UpdateReference(PositionLoopState *state,
  **/
 void Task_Current_Mode(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl)
 {
-	/*The bandwidth sweep writes its DC + sine excitation into is_ref before the
-	  dq split, so the current loop stays closed around the injected signal.*/
+	/*The bandwidth sweep writes its DC + sine excitation into id_ref or is_ref
+	  before the dq split, so the current loop stays closed around the injected signal.*/
 	if(Sweep.active)
 		Sweep_CurrentStep(FOC, MotorControl);
 
-	if(MotorControl->isUseMTPA_FW)
-		MTPA_FW_Update(FOC, MotorControl, fast_abs(MotorControl->is_ref), Current_Ts);
+	if(Sweep.active && Sweep.mode == SWEEP_MODE_CURRENT_ID)
+	{
+		/*d-axis sweep drives id_ref directly with iq_ref = 0 (set by Sweep_Step).*/
+	}
+	else if(MotorControl->isUseMTPA_FW)
+		MTPA_FW_Update(FOC, MotorControl, MotorControl->current_output_limit, Current_Ts);
 	else
 	{
 		MotorControl->id_ref = 0.0f;
@@ -145,6 +126,9 @@ void Task_Current_Mode(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl)
 	}
 
 	FOC_Current(FOC, MotorControl, FOC->theta_e, FOC->vel_e);
+
+	if(Sweep.active && fast_abs(FOC->duty) > 1.0f)
+		Sweep_MarkSaturated(SWEEP_SAT_VOLTAGE);
 }
 
 /**
@@ -161,39 +145,41 @@ void Task_Speed_Mode(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, PID_T
 	
 	if(++speedloop_count >= 2)
 	{
-		if(MotorControl->speed_Acc == 0.0f || MotorControl->speed_Dec == 0.0f)
-			MotorControl->isUseSpeedRamp = false;
-		else
-			MotorControl->isUseSpeedRamp = true;
-		
 		/*enable speed ramp*/
 		if(MotorControl->isUseSpeedRamp == true)
 		{
 			if(MotorControl->speed_ref > MotorControl->speed_Shadow)
 			{
-				MotorControl->speed_Shadow += MotorControl->speed_Acc * Speed_Ts;
-				if(MotorControl->speed_Shadow > MotorControl->speed_ref)
+				if(MotorControl->speed_Acc > 0.0f)
+				{
+					MotorControl->speed_Shadow += MotorControl->speed_Acc * Speed_Ts;
+					if(MotorControl->speed_Shadow > MotorControl->speed_ref)
+						MotorControl->speed_Shadow = MotorControl->speed_ref;
+				}
+				else
+				{
 					MotorControl->speed_Shadow = MotorControl->speed_ref;
+				}
 			}
 			else if(MotorControl->speed_ref < MotorControl->speed_Shadow)
 			{
-				MotorControl->speed_Shadow -= MotorControl->speed_Dec * Speed_Ts;
-				if(MotorControl->speed_Shadow < MotorControl->speed_ref)
+				if(MotorControl->speed_Dec > 0.0f)
+				{
+					MotorControl->speed_Shadow -= MotorControl->speed_Dec * Speed_Ts;
+					if(MotorControl->speed_Shadow < MotorControl->speed_ref)
+						MotorControl->speed_Shadow = MotorControl->speed_ref;
+				}
+				else
+				{
 					MotorControl->speed_Shadow = MotorControl->speed_ref;
+				}
 			}
 		}
 		else
 		{
 			MotorControl->speed_Shadow = MotorControl->speed_ref;
 		}
-		if(MotorControl->isUseSensorless && Sensorless.state == Sensorless_State_If)
-		{
-			PID->error     = 0.0f;
-			PID->error_sum = 0.0f;
-			PID->output    = 0.0f;
-			MotorControl->is_ref = Sensorless.if_ctrl.sign * Sensorless.if_ctrl.drag_current;
-		}
-		else
+		if(!MotorControl->isUseSensorless || Sensorless.state != Sensorless_State_If)
 		{
 			PID->Kp = MotorControl->speed_Kp;
 			PID->Ki = MotorControl->speed_Ki;
@@ -205,9 +191,21 @@ void Task_Speed_Mode(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, PID_T
 			PID->ref_value  = MotorControl->speed_Shadow;
 
 			MotorControl->is_ref = Speed_PI_Ctrl(PID) * MotorControl->current_output_limit;
+			if(Sweep.active && fast_abs(PID->output) >= 1.0f)
+				Sweep_MarkSaturated(SWEEP_SAT_CURRENT);
 		}
 
 		speedloop_count = 0;
+	}
+
+	/* Angle and signed drag current must change on the same 20 kHz tick.
+	   Track the normalized torque so the PI inherits the load at handover. */
+	if(MotorControl->isUseSensorless && Sensorless.state == Sensorless_State_If)
+	{
+		MotorControl->is_ref = Sensorless.if_ctrl.sign * Sensorless.if_ctrl.drag_current;
+		PID->error = 0.0f;
+		PID->output = constrain(MotorControl->is_ref / MotorControl->current_output_limit, -1.0f, 1.0f);
+		PID->error_sum = PID->output;
 	}
 
 	if(MotorControl->isUseMTPA_FW)
@@ -219,6 +217,9 @@ void Task_Speed_Mode(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, PID_T
 	}
 
 	FOC_Current(FOC, MotorControl, FOC->theta_e, FOC->vel_e);
+
+	if(Sweep.active && fast_abs(FOC->duty) > 1.0f)
+		Sweep_MarkSaturated(SWEEP_SAT_VOLTAGE);
 }
 
 /**

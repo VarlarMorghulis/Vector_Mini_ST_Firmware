@@ -39,11 +39,8 @@ typedef enum
 
 typedef struct
 {
-	ModeNow_TypeDef  ModeNow;
-	ErrorNow_TypeDef ErrorNow;
-	
-	float ModeNow_f;
-	float ErrorNow_f;
+	volatile ModeNow_TypeDef  ModeNow;
+	volatile ErrorNow_TypeDef ErrorNow;
 	
 	/*current zero offsets, kept fractional: they are subtracted from a raw ADC
 	  code on every FOC cycle, so truncating them biases Ia/Ib/Ic*/

@@ -11,8 +11,6 @@
 
 #define SAMPLES_PER_PPAIR    	128U
 
-#define COGGING_MAP_NUM		 	5000U
-
 /*state of the VESC-style short pulse measurement, instantiated as a function-local
   static inside Task_Calib_R_L_Flux and shared with Calib_L_PulseStep by pointer*/
 typedef struct
@@ -57,13 +55,6 @@ typedef enum
 	CS_ENCODER_CW_LOOP,
 	CS_ENCODER_CCW_LOOP,
 	CS_ENCODER_END,
-	
-	CS_ANTICOGGING_START,
-	CS_ANTICOGGING_CW_TEMP,
-	CS_ANTICOGGING_CW_SAMPLE,
-	CS_ANTICOGGING_CCW_TEMP,
-	CS_ANTICOGGING_CCW_SAMPLE,
-	CS_ANTICOGGING_END,
 	
 }CalibStep_TyepeDef;
 

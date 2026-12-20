@@ -6,6 +6,12 @@
 
 extern MotorControl_TypeDef MotorControl;
 
+FOC_INLINE bool ModeUsesPWM(ModeNow_TypeDef mode)
+{
+	return mode == Current_Mode || mode == Speed_Mode || mode == Position_Mode ||
+	       mode == Calib_Motor_R_L_Flux || mode == Calib_EncoderOffset;
+}
+
 FOC_INLINE ModeNow_TypeDef Get_ModeNow(void)
 {
 	return MotorControl.ModeNow;

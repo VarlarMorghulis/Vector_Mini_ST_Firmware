@@ -1,7 +1,7 @@
 #include "bsp_task.h"
 
 extern MotorControl_TypeDef MotorControl;
-extern Encoder_TypeDef OnBoard_Encoder,External_Encoder;
+extern Encoder_TypeDef OnBoard_Encoder, External_Encoder;
 
 void Task_LED_ModeSetting(void)
 {
@@ -13,10 +13,6 @@ void Task_LED_ModeSetting(void)
 	/*error*/
 	else
 	{
-		/*tolerant when writing paramters to flash*/
-		if(MotorControl.ModeNow != Save_Param && MotorControl.ModeNow != Default_Param)
-			Set_ModeNow(Motor_Disable);
-		
 		LED_SetState(1, (uint8_t)MotorControl.ErrorNow);
 	}
 	
@@ -54,12 +50,6 @@ void Task_RGB_ModeSetting(void)
 	}
 
 	osDelay(50);
-}
-
-void Task_Encoder_ServiceLoop(void)
-{
-	Encoder_ChangeDetect(&OnBoard_Encoder, &External_Encoder);
-	osDelay(100);
 }
 
 void Task_CAN_ServiceLoop(void)
@@ -112,9 +102,9 @@ void Task_USB_TxLoop(void)
 
 	if(Return_Mode_Error_Change())
 	{
-		if(USB_SendStatusEvent((uint8_t)MotorControl.ModeNow, (uint8_t)MotorControl.ErrorNow))
-			Clear_Mode_Error_Change();
-		return;
+		Clear_Mode_Error_Change();
+		if(USB_IsApplicationActive())
+			USB_SendStatusEvent((uint8_t)MotorControl.ModeNow, (uint8_t)MotorControl.ErrorNow);
 	}
 
 	if(!USB_TxTaskService())
@@ -129,6 +119,16 @@ void Task_Board_Init(void)
 void Task_Flash_SaveParam(void)
 {
 	taskENTER_CRITICAL();
-	flash_write_param();
+	if(MotorControl.ModeNow == Default_Param)
+	{
+		Param_Return_Default();
+		Encoder_ParamInit(&OnBoard_Encoder);
+		Encoder_ParamInit(&External_Encoder);
+	}
+	if(MotorControl.ModeNow == Save_Param)
+	{
+		flash_write_param();
+		Set_ModeNow(Motor_Disable);
+	}
 	taskEXIT_CRITICAL();
 }

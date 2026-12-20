@@ -2,6 +2,7 @@
 
 #include <stdbool.h>
 #include "spi.h"
+#include "cmsis_os.h"
 #include "hw_conf.h"
 #include "utils.h"
 #include "foc_errhandle.h"
@@ -11,7 +12,7 @@ extern MotorLimit_TypeDef MotorLimit;
 extern Encoder_TypeDef OnBoard_Encoder, External_Encoder;
 
 #ifndef ENC_SPI_XFER_SPIN_MAX
-#define ENC_SPI_XFER_SPIN_MAX (340U)
+#define ENC_SPI_XFER_SPIN_MAX (512U)
 #endif
 
 /**
@@ -38,7 +39,8 @@ void Encoder_ParamInit(Encoder_TypeDef *Encoder)
 {
     Encoder->raw                 = 0;
     Encoder->count_in_cpr        = 0;
-    Encoder->count_in_cpr_prev   = 0;
+    Encoder->count_in_cpr_prev   = -1;
+    Encoder->disconnect_count    = 0;
     Encoder->shadow_count        = 0;
     Encoder->pos_cpr_counts      = 0;
     Encoder->vel_estimate_counts = 0;
@@ -47,6 +49,8 @@ void Encoder_ParamInit(Encoder_TypeDef *Encoder)
     Encoder->theta_elec          = 0;
     Encoder->vel_elec            = 0;
     Encoder->interpolation       = 0;
+    Encoder->theta_mech          = 0;
+    Encoder->vel_mech            = 0;
 	int   encoder_pll_bw   	   		= 500;	/*rad/s, ODrive default; ki ~ bw^2 so a stiff PLL amplifies SPI noise*/
     float bandwidth            		= fast_min((float)encoder_pll_bw, 0.25f * PWM_TIM_FREQ);
     Encoder->pll_kp         		= 2.0f * bandwidth;           
@@ -238,13 +242,6 @@ static bool ReadTLE5012B_Checked(Encoder_Source source, uint16_t *angle)
 	return ok;
 }
 
-uint16_t ReadTLE5012B_Raw(Encoder_Source source)
-{
-	uint16_t angle = 0U;
-	(void)ReadTLE5012B_Checked(source, &angle);
-	return angle;
-}
-
 /**
 	* @brief  Read raw data of MT6816 encoder (single attempt, XOR-fold even parity)
     * @retval true if valid mechanical angle (0-16383) read
@@ -294,13 +291,6 @@ static bool ReadMT6816_Checked(Encoder_Source source, uint16_t *angle)
 	return true;
 }
 
-uint16_t ReadMT6816_Raw(Encoder_Source source)
-{
-	uint16_t angle = 0U;
-	(void)ReadMT6816_Checked(source, &angle);
-	return angle;
-}
-
 /**
 	* @brief  Read raw data of MT6701 encoder
     * @retval Raw data of mechanical angle (0-16383)
@@ -322,13 +312,6 @@ static bool ReadMT6701_Checked(Encoder_Source source, uint16_t *angle)
 	if(ok && angle != NULL)
 		*angle = (data_r & 0xFFFCU) >> 2;
 	return ok;
-}
-
-uint16_t ReadMT6701_Raw(Encoder_Source source)
-{
-	uint16_t angle = 0U;
-	(void)ReadMT6701_Checked(source, &angle);
-	return angle;
 }
 
 /**
@@ -353,11 +336,15 @@ static bool ReadSPIEncoder_Checked(Encoder_TypeDef *Encoder, uint16_t *encoder_r
 	}
 }
 
-uint16_t ReadSPIEncoder_Raw(Encoder_TypeDef *Encoder)
+static void Encoder_MissedSample(Encoder_TypeDef *enc, ModeNow_TypeDef mode, bool is_primary)
 {
-	uint16_t encoder_raw = 0U;
-	(void)ReadSPIEncoder_Checked(Encoder, &encoder_raw);
-	return encoder_raw;
+	if(++enc->disconnect_count >= 500)
+	{
+		if(is_primary && (mode == Current_Mode || mode == Speed_Mode ||
+		                  mode == Position_Mode || mode == Calib_EncoderOffset))
+			Set_ErrorNow(Encoder_Error);
+		enc->disconnect_count = 0;
+	}
 }
 
 /**
@@ -383,7 +370,10 @@ void Encoder_Update(MotorControl_TypeDef *mc, Encoder_TypeDef *Encoder, bool is_
 	if(Encoder->enable == ENCODER_DISABLE)
 		return;
 	if(!ReadSPIEncoder_Checked(Encoder, &raw_sample))
+	{
+		Encoder_MissedSample(Encoder, mc->ModeNow, is_primary);
 		return;
+	}
 
 	cpr = Encoder->cpr;
 	cpr_mask = cpr - 1;
@@ -411,19 +401,24 @@ void Encoder_Update(MotorControl_TypeDef *mc, Encoder_TypeDef *Encoder, bool is_
 	}
 	count &= cpr_mask;
 
+	/* Seed the PLL and choose the turn nearest the saved mechanical zero. */
+	if(Encoder->count_in_cpr_prev < 0)
+	{
+		int relative = ((count - Encoder->zero_count + half_cpr) & cpr_mask) - half_cpr;
+		Encoder->shadow_count = Encoder->zero_count + relative;
+		Encoder->pos_cpr_counts = (float)count;
+		Encoder->count_in_cpr_prev = count;
+	}
 	delta_count = count - Encoder->count_in_cpr_prev;
 	if(delta_count > half_cpr)
 		delta_count -= cpr;
 	else if(delta_count < -half_cpr)
 		delta_count += cpr;
 
-	/*glitch rejection: no real rotor moves a quarter turn within one control
-	period, so a bigger wrapped step means a corrupted SPI sample - drop it and
-	resync from the next sample instead of kicking the PLL velocity estimate*/
-	if(!encoder_calibrating &&
-	   (delta_count > (cpr >> 2) || delta_count < -(cpr >> 2)))
+	/* A rejected sample must not become the next delta's reference. */
+	if(!encoder_calibrating && (delta_count > (cpr >> 2) || delta_count < -(cpr >> 2)))
 	{
-		Encoder->count_in_cpr_prev = count;
+		Encoder_MissedSample(Encoder, mc->ModeNow, is_primary);
 		return;
 	}
 
@@ -431,24 +426,11 @@ void Encoder_Update(MotorControl_TypeDef *mc, Encoder_TypeDef *Encoder, bool is_
 	Encoder->count_in_cpr = count;
 	Encoder->count_in_cpr_prev = count;
 
-	if(Encoder->raw == 0 || Encoder->raw == 1 || Encoder->raw == cpr || Encoder->raw == cpr - 1)
-	{
-		if(++Encoder->disconnect_count >= 500)
-		{
-			if(mc->ModeNow == Current_Mode ||
-  			   mc->ModeNow == Speed_Mode)
-			{
-				Set_ErrorNow(Encoder_Error);
-			}
-			Encoder->disconnect_count = 0;
-		}
-	}
+	if(raw_sample == 0U || raw_sample == 1U || raw_sample == cpr - 1)
+		Encoder_MissedSample(Encoder, mc->ModeNow, is_primary);
 	else
-	{
 		Encoder->disconnect_count = 0;
-	}
 
-    /* Add measured delta to encoder count */
     Encoder->shadow_count += delta_count;
 
     /* Run vel PLL */
@@ -529,40 +511,27 @@ void Encoder_Update(MotorControl_TypeDef *mc, Encoder_TypeDef *Encoder, bool is_
 	Encoder->vel_mech  	 = Encoder->vel * _2PI;
 }
 
-/**
-	* @brief  Detect encoder type changes and reinitialize parameters
-	* @param  *Encoder1: first encoder struct pointer
-	* @param  *Encoder2: second encoder struct pointer
- **/
-void Encoder_ChangeDetect(Encoder_TypeDef *Encoder1, Encoder_TypeDef *Encoder2)
+/* Apply type and SPI changes together while the ADC interrupt is masked. */
+bool Encoder_Configure(Encoder_TypeDef *enc, Encoder_Type type, SPI_BaudRate baud,
+                       Encoder_Enable enable, int dir)
 {
-	static Encoder_Type Encoder1_type_last;
-	static Encoder_Type Encoder2_type_last;
-	
-	static SPI_BaudRate Encoder1_SPI_BaudRate_last;
-	static SPI_BaudRate Encoder2_SPI_BaudRate_last;
-	
-	if(Encoder1->type != Encoder1_type_last)
+	taskENTER_CRITICAL();
+	if(MotorControl.ModeNow != Motor_Disable)
 	{
-		Encoder_ParamInit(Encoder1);
+		taskEXIT_CRITICAL();
+		return false;
 	}
-	if(Encoder2->type != Encoder2_type_last)
+
+	if(enc->type != type || enc->spi_baudrate != baud || enc->dir != dir || enc->enable != enable)
 	{
-		Encoder_ParamInit(Encoder2);
+		enc->type = type;
+		enc->spi_baudrate = baud;
+		enc->enable = enable;
+		enc->dir = dir;
+		Encoder_ParamInit(enc);
 	}
-	if(Encoder1->spi_baudrate != Encoder1_SPI_BaudRate_last)
-	{
-		Encoder_ParamInit(Encoder1);
-	}
-	if(Encoder2->spi_baudrate != Encoder2_SPI_BaudRate_last)
-	{
-		Encoder_ParamInit(Encoder2);
-	}
-	
-	Encoder1_type_last = Encoder1->type;
-	Encoder2_type_last = Encoder2->type;
-	Encoder1_SPI_BaudRate_last = Encoder1->spi_baudrate;
-	Encoder2_SPI_BaudRate_last = Encoder2->spi_baudrate;
+	taskEXIT_CRITICAL();
+	return true;
 }
 
 /**

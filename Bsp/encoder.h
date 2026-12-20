@@ -9,7 +9,6 @@
 /*Encoder type*/
 typedef enum 
 {	
-	SENSORLESS = -1,
 	TLE5012B = 0,
 	MT6816 = 1,
 	MT6701 = 2
@@ -123,11 +122,6 @@ FOC_INLINE float Encoder_GetMecPos(Encoder_TypeDef *Encoder)
 	return Encoder->theta_mech;
 }
 
-FOC_INLINE float Encoder_GetCountInCPR_Ratio(Encoder_TypeDef *Encoder)
-{
-	return (float)Encoder->count_in_cpr * Encoder->one_by_cpr;
-}
-
 FOC_INLINE Encoder_TypeDef *Encoder_GetPrimary(Encoder_TypeDef *onboard_enc, Encoder_TypeDef *external_enc)
 {
 	if(onboard_enc != NULL && onboard_enc->enable == ENCODER_ENABLE)
@@ -140,14 +134,10 @@ FOC_INLINE Encoder_TypeDef *Encoder_GetPrimary(Encoder_TypeDef *onboard_enc, Enc
 void Encoder_ParamInit(Encoder_TypeDef *Encoder);
 void Encoder_SyncPosErrorWindow(MotorControl_TypeDef *MotorControl, Encoder_TypeDef *onboard_enc, Encoder_TypeDef *external_enc);
 
-uint16_t ReadTLE5012B_Raw(Encoder_Source source);
-uint16_t ReadMT6816_Raw(Encoder_Source source);
-uint16_t ReadMT6701_Raw(Encoder_Source source);
-uint16_t ReadSPIEncoder_Raw(Encoder_TypeDef *Encoder);
-
 void Encoder_Update(MotorControl_TypeDef *MotorControl, Encoder_TypeDef *Encoder, bool is_primary);
 
-void Encoder_ChangeDetect(Encoder_TypeDef *Encoder1, Encoder_TypeDef *Encoder2);
+bool Encoder_Configure(Encoder_TypeDef *enc, Encoder_Type type, SPI_BaudRate baud,
+                       Encoder_Enable enable, int dir);
 
 void Task_Set_ZeroPosition(MotorControl_TypeDef *MotorControl, Encoder_TypeDef *Encoder);
 

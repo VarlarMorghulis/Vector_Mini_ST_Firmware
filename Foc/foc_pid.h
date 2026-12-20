@@ -7,16 +7,13 @@ typedef struct
 	float ref_value,fbk_value;
 	/*Kp Ki*/
 	float Kp,Ki;
-	/*error now,error last,error_summation*/
-	float error,error_last,error_sum;
-	/*the maximum value of PID output(absolute)*/
-	float output_max;
+	/*error now,error_summation*/
+	float error,error_sum;
 	/*PID output*/
 	float output;
 }PID_TypeDef;
 
 float Speed_PI_Ctrl(PID_TypeDef *PID);
-float Position_P_Ctrl(PID_TypeDef *PID);
 void Clear_PID_Param(PID_TypeDef *PID);
 
 #endif

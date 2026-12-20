@@ -25,8 +25,6 @@
 #include "common_inc.h"
 /* USER CODE END Includes */
 
-extern MotorControl_TypeDef MotorControl;
-
 /* Private typedef -----------------------------------------------------------*/
 /* USER CODE BEGIN TD */
 
@@ -44,6 +42,7 @@ extern MotorControl_TypeDef MotorControl;
 
 /* Private variables ---------------------------------------------------------*/
 /* USER CODE BEGIN PV */
+extern MotorControl_TypeDef MotorControl;
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -301,25 +300,6 @@ void TIM6_DAC_IRQHandler(void)
 }
 
 /* USER CODE BEGIN 1 */
-/**
-   * @brief  ADCIRQHandler, deal with FOC related tasks
-			 Interrupt frequency: 20kHz
-   * @param  
-   * @retval 
-   */
-void HAL_ADCEx_InjectedConvCpltCallback(ADC_HandleTypeDef *hadc)
-{
-	if(hadc == &hadc2)
-	{		
-		/*TRGO2 produces the V7 offset sample at low CNT and the real-current
-		  sample near ARR. Only the latter may advance the FOC state machine.*/
-		if(TIM1->CNT < (TIM1->ARR >> 1))
-			Current_Offset_Update(&MotorControl);
-		else
-			FOC20kHzIRQHandler();
-	}
-}
-
 void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *hfdcan, uint32_t RxFifo0ITs)
 {
 	if(hfdcan==&hfdcan1)

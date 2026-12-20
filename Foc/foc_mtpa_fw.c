@@ -5,8 +5,6 @@
 
 /*voltage loop is skipped while Vbus_filt is still settling after power-up*/
 #define MTPA_UMIN			2.0f
-/*below this electrical speed the back EMF is negligible, no weakening needed*/
-#define MTPA_WE_MIN			1.0f
 /*saliency below this fraction of Lq is treated as SPM (calibration noise)*/
 #define MTPA_SALIENCY_MIN	0.05f
 
@@ -59,17 +57,22 @@ void MTPA_FW_Update(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, float 
 	const float fw_lim = fast_max(MotorControl->fw_max_current, 0.0f);
 	const float did_lo = fast_max(id_lo - id_m, -fw_lim);
 
-	/* ---------- 3) voltage loop: regulate commanded |us| to umax ---------- */
-	float us = __sqrtf(FOC->Vd * FOC->Vd + FOC->Vq * FOC->Vq);
-	MTPA_FW.us_mag = us;
+	/* Filter the applied (saturated) voltage, excluding current PI spikes.
+	   At low back EMF, resistive drop cannot be corrected by weakening. */
+	float us = __sqrtf(fast_sq(FOC->mod_d) + fast_sq(FOC->mod_q)) * FOC->Vbus_filt * TWO_BY_3;
+	MTPA_FW.us_mag += dt / (0.001f + dt) * (us - MTPA_FW.us_mag);
 
 	float did = 0.0f;
-	if(fw_lim > 0.0f && umax > MTPA_UMIN && awe > MTPA_WE_MIN)
+	if(fw_lim > 0.0f && umax > MTPA_UMIN && ld > 0.0f)
 	{
-		/*plant gain dus/did ~ we*Ld, scheduling ki by 1/(we*Ld) keeps the loop
-		  bandwidth at fw_bw over the whole weakening range*/
-		float ki = MotorControl->fw_bw / fast_max(awe * ld, 0.01f);
-		did = constrain(MTPA_FW.did_out + (umax - us) * ki * dt, did_lo, 0.0f);
+		if(awe * flux > 0.5f * umax)
+		{
+			float ki = MotorControl->fw_bw / fast_max(awe * ld, 0.01f);
+			did = MTPA_FW.did_out + (umax - MTPA_FW.us_mag) * ki * dt;
+		}
+		else
+			did = MTPA_FW.did_out * (1.0f - MotorControl->fw_bw * dt);
+		did = constrain(did, did_lo, 0.0f);
 	}
 	MTPA_FW.did_out = did;
 

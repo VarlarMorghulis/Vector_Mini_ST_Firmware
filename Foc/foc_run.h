@@ -3,7 +3,6 @@
 
 #include "encoder.h"
 #include "foc_algorithm.h"
-#include "foc_sensorless.h"
 #include "foc_pid.h"
 #include "data_type.h"
 
