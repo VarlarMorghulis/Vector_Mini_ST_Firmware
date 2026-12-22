@@ -167,7 +167,18 @@ static VL_Status_TypeDef VL_WriteParam(uint16_t param_id, float value)
 			  the motor: it is pole_pairs * 128 samples * sizeof(int16_t), so 21
 			  pole pairs need 5376 B and still fit the FreeRTOS heap.*/
 			if(!VL_ToInt(value,&int_value) || int_value < 2 || int_value > 21) return VL_STATUS_OUT_OF_RANGE;
-			MotorControl.motor_pole_pairs=int_value; return VL_STATUS_OK;
+			/*Keep the configured mechanical IF speed when changing the motor.*/
+			if(int_value != MotorControl.motor_pole_pairs)
+			{
+				uint32_t primask = __get_PRIMASK();
+				__disable_irq();
+				if(MotorControl.motor_pole_pairs > 0)
+					MotorControl.sl_if_speed *= (float)int_value / (float)MotorControl.motor_pole_pairs;
+				MotorControl.motor_pole_pairs = int_value;
+				if(primask == 0U)
+					__enable_irq();
+			}
+			return VL_STATUS_OK;
 		case VL_PARAM_MOTOR_CONTROL_MOTOR_PHASE_RESISTANCE:
 			if(value<0.0f) return VL_STATUS_OUT_OF_RANGE;
 			if(fast_abs(value - MotorControl.motor_phase_resistance*1000.0f) > 1e-4f)

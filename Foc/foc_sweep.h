@@ -35,6 +35,22 @@
 
 #define SWEEP_MAX_POINTS 64U
 
+/*SWEEP_CFG_RESP byte 3. Zero also denotes unspecified on older firmware.*/
+typedef enum
+{
+	SWEEP_ACCEPTED = 0,
+	SWEEP_REJECT_MODE = 1,
+	SWEEP_REJECT_ACTIVE = 2,
+	SWEEP_REJECT_FAULT = 3,
+	SWEEP_REJECT_CONTROL_MODE = 4,
+	SWEEP_REJECT_SENSORLESS_IF = 5,
+	SWEEP_REJECT_POINTS = 6,
+	SWEEP_REJECT_FREQUENCY = 7,
+	SWEEP_REJECT_PERIODS = 8,
+	SWEEP_REJECT_AMPLITUDE = 9,
+	SWEEP_REJECT_LIMIT = 10
+}SweepStartResult;
+
 /*Sampling-to-actuation delay of the digital loop, expressed in loop periods.
   The reference computed in one period is applied at its end and the current is
   sampled in the next one, so the demodulated phase leads by about 1.5 Ts.*/
@@ -100,7 +116,7 @@ typedef void (*Sweep_PointCallback)(uint8_t idx,
 typedef void (*Sweep_DoneCallback)(uint8_t reason, uint8_t reported);
 
 void Sweep_Init(Sweep_PointCallback on_point, Sweep_DoneCallback on_done);
-bool Sweep_Start(uint8_t mode, uint8_t flags);
+SweepStartResult Sweep_Start(uint8_t mode, uint8_t flags);
 void Sweep_Abort(uint8_t reason);
 void Sweep_MarkSaturated(uint8_t mask);
 void Sweep_CurrentStep(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl);

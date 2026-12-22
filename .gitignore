@@ -20,6 +20,7 @@
 
 # Keil build logs
 /MDK-ARM/*.log
+/MDK-ARM/EventRecorderStub.scvd
 
 #Keil Project screen layout file
 *.uvguix.*

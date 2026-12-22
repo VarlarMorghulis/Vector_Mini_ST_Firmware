@@ -149,7 +149,11 @@ static void Sweep_Step(MotorControl_TypeDef *MotorControl, float fb)
 		MotorControl->is_ref = 0.0f;
 	}
 	else
+	{
+		MotorControl->id_ref = 0.0f;
+		MotorControl->iq_ref = ref;
 		MotorControl->is_ref = ref;
+	}
 
 	if(Sweep.period_count >= Sweep.settle_periods)
 	{
@@ -194,9 +198,9 @@ void Sweep_Init(Sweep_PointCallback on_point, Sweep_DoneCallback on_done)
 
 /**
 	* @brief  Start a sweep using the configuration currently held in RAM
-	* @retval true when the configuration is valid and the sweep was armed
+	* @retval SWEEP_ACCEPTED or a specific rejection reason
  **/
-bool Sweep_Start(uint8_t mode, uint8_t flags)
+SweepStartResult Sweep_Start(uint8_t mode, uint8_t flags)
 {
 	float f_start;
 	float f_end;
@@ -232,29 +236,39 @@ bool Sweep_Start(uint8_t mode, uint8_t flags)
 	}
 	else
 	{
-		return false;
+		return SWEEP_REJECT_MODE;
 	}
 
 	if(points < 2U || points > SWEEP_MAX_POINTS)
-		return false;
+		return SWEEP_REJECT_POINTS;
 	if(f_start <= 0.0f || f_end <= f_start || f_end > f_max)
-		return false;
+		return SWEEP_REJECT_FREQUENCY;
 	if(settle == 0U || integ == 0U)
-		return false;
+		return SWEEP_REJECT_PERIODS;
 	/*Without an excitation amplitude the lock-in would only measure noise.*/
-	if(amp <= 0.0f || fast_abs(dc) + amp > Sweep_Limit(mode))
-		return false;
+	if(amp <= 0.0f)
+		return SWEEP_REJECT_AMPLITUDE;
+	if(fast_abs(dc) + amp > Sweep_Limit(mode))
+		return SWEEP_REJECT_LIMIT;
 
 	float freq_ratio = powf(f_end / f_start, 1.0f / (float)(points - 1U));
+	SweepStartResult result = SWEEP_ACCEPTED;
 	primask = __get_PRIMASK();
 	__disable_irq();
 
-	if(MotorControl.ErrorNow != No_Error ||
-	   MotorControl.ModeNow != (mode == SWEEP_MODE_SPEED ? Speed_Mode : Current_Mode))
+	if(MotorControl.ErrorNow != No_Error)
+		result = SWEEP_REJECT_FAULT;
+	else if(Sweep.active)
+		result = SWEEP_REJECT_ACTIVE;
+	else if(MotorControl.ModeNow != (mode == SWEEP_MODE_SPEED ? Speed_Mode : Current_Mode))
+		result = SWEEP_REJECT_CONTROL_MODE;
+	else if(mode == SWEEP_MODE_SPEED && MotorControl.isUseSensorless && Sensorless.state == Sensorless_State_If)
+		result = SWEEP_REJECT_SENSORLESS_IF;
+	if(result != SWEEP_ACCEPTED)
 	{
 		if(primask == 0U)
 			__enable_irq();
-		return false;
+		return result;
 	}
 	Sweep.mode = mode;
 	Sweep.flags = flags;
@@ -274,7 +288,7 @@ bool Sweep_Start(uint8_t mode, uint8_t flags)
 
 	if(primask == 0U)
 		__enable_irq();
-	return true;
+	return SWEEP_ACCEPTED;
 }
 
 /**

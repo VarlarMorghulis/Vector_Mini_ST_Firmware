@@ -108,15 +108,10 @@ static void Position_UpdateReference(PositionLoopState *state,
  **/
 void Task_Current_Mode(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl)
 {
-	/*The bandwidth sweep writes its DC + sine excitation into id_ref or is_ref
-	  before the dq split, so the current loop stays closed around the injected signal.*/
+	/*Measure a single current axis. The allocator would rotate or clip its
+	  reference, so bypass it only while the sweep owns the dq commands.*/
 	if(Sweep.active)
 		Sweep_CurrentStep(FOC, MotorControl);
-
-	if(Sweep.active && Sweep.mode == SWEEP_MODE_CURRENT_ID)
-	{
-		/*d-axis sweep drives id_ref directly with iq_ref = 0 (set by Sweep_Step).*/
-	}
 	else if(MotorControl->isUseMTPA_FW)
 		MTPA_FW_Update(FOC, MotorControl, MotorControl->current_output_limit, Current_Ts);
 	else

@@ -10,7 +10,6 @@
 #include "encoder.h"
 #include "foc_algorithm.h"
 #include "foc_errhandle.h"
-#include "foc_sensorless.h"
 #include "foc_sweep.h"
 #include "hw_conf.h"
 #include "utils.h"
@@ -105,7 +104,6 @@ extern StreamBufferHandle_t USB_RxStreamBufferHandle;
 extern osThreadId USB_SafetyHandle;
 extern MotorControl_TypeDef MotorControl;
 extern FOC_TypeDef FOC;
-extern Sensorless_TypeDef Sensorless;
 extern Encoder_TypeDef OnBoard_Encoder;
 extern Encoder_TypeDef External_Encoder;
 
@@ -648,7 +646,7 @@ static void USB_HandleStreamRequest(uint8_t seq,
 	(void)USB_QueueStreamConfigResponse(seq, true, VL_STATUS_OK);
 }
 
-static bool USB_QueueSweepConfigResponse(uint8_t seq, bool accepted, uint8_t status, uint8_t mode)
+static bool USB_QueueSweepConfigResponse(uint8_t seq, uint8_t status, uint8_t mode, uint8_t reason)
 {
 	uint8_t payload[10];
 	uint8_t frame[20];
@@ -658,10 +656,10 @@ static bool USB_QueueSweepConfigResponse(uint8_t seq, bool accepted, uint8_t sta
 	if(status != VL_STATUS_OK)
 		type |= VL_FLAG_ERROR;
 
-	payload[0] = accepted ? 1U : 0U;
+	payload[0] = status == VL_STATUS_OK ? 1U : 0U;
 	payload[1] = mode;
 	payload[2] = Sweep.active ? 1U : 0U;
-	payload[3] = 0U;
+	payload[3] = reason;
 	USB_WriteU16(&payload[4], Sweep.point_count);
 	memcpy(&payload[6], &Sweep.start_freq, sizeof(float));
 	length = USB_BuildFrame(frame, type, seq, VL_OP_SWEEP_CFG_RESP, status, payload, sizeof(payload));
@@ -687,48 +685,24 @@ static void USB_HandleSweepRequest(uint8_t seq,
 	{
 		if(payload_len != 0U)
 		{
-			(void)USB_QueueSweepConfigResponse(seq, false, VL_STATUS_BAD_FRAME, Sweep.mode);
+			(void)USB_QueueSweepConfigResponse(seq, VL_STATUS_BAD_FRAME, Sweep.mode, 0U);
 			return;
 		}
 		Sweep_Abort(SWEEP_DONE_STOPPED);
-		(void)USB_QueueSweepConfigResponse(seq, true, VL_STATUS_OK, Sweep.mode);
+		(void)USB_QueueSweepConfigResponse(seq, VL_STATUS_OK, Sweep.mode, 0U);
 		return;
 	}
 
 	if(op != VL_OP_SWEEP_START || payload == NULL || payload_len != 2U)
 	{
-		(void)USB_QueueSweepConfigResponse(seq, false, VL_STATUS_UNKNOWN_OP, Sweep.mode);
+		(void)USB_QueueSweepConfigResponse(seq, op == VL_OP_SWEEP_START ? VL_STATUS_BAD_FRAME : VL_STATUS_UNKNOWN_OP, Sweep.mode, 0U);
 		return;
 	}
 
 	mode = payload[0];
-	if(mode == SWEEP_MODE_CURRENT || mode == SWEEP_MODE_CURRENT_ID)
+	if(Sweep.active)
 	{
-		if(MotorControl.ModeNow != Current_Mode)
-		{
-			(void)USB_QueueSweepConfigResponse(seq, false, VL_STATUS_BUSY, mode);
-			return;
-		}
-		/*With MTPA/field-weakening active the dq split overwrites is_ref, so the
-		  injected excitation would never reach the current loop.*/
-		if(MotorControl.isUseMTPA_FW)
-		{
-			(void)USB_QueueSweepConfigResponse(seq, false, VL_STATUS_WRITE_DENIED, mode);
-			return;
-		}
-	}
-	else if(mode == SWEEP_MODE_SPEED)
-	{
-		if(MotorControl.ModeNow != Speed_Mode ||
-		   (MotorControl.isUseSensorless && Sensorless.state == Sensorless_State_If))
-		{
-			(void)USB_QueueSweepConfigResponse(seq, false, VL_STATUS_BUSY, mode);
-			return;
-		}
-	}
-	else
-	{
-		(void)USB_QueueSweepConfigResponse(seq, false, VL_STATUS_OUT_OF_RANGE, mode);
+		(void)USB_QueueSweepConfigResponse(seq, VL_STATUS_BUSY, mode, SWEEP_REJECT_ACTIVE);
 		return;
 	}
 
@@ -736,13 +710,14 @@ static void USB_HandleSweepRequest(uint8_t seq,
 	USB_SweepRingReset();
 	USB_SweepFlags = payload[1];
 
-	if(!Sweep_Start(mode, payload[1]))
-	{
-		(void)USB_QueueSweepConfigResponse(seq, false, VL_STATUS_OUT_OF_RANGE, mode);
-		return;
-	}
-
-	(void)USB_QueueSweepConfigResponse(seq, true, VL_STATUS_OK, mode);
+	const SweepStartResult reason = Sweep_Start(mode, payload[1]);
+	uint8_t status = VL_STATUS_OK;
+	if(reason == SWEEP_REJECT_ACTIVE || reason == SWEEP_REJECT_FAULT ||
+	   reason == SWEEP_REJECT_CONTROL_MODE || reason == SWEEP_REJECT_SENSORLESS_IF)
+		status = VL_STATUS_BUSY;
+	else if(reason != SWEEP_ACCEPTED)
+		status = VL_STATUS_OUT_OF_RANGE;
+	(void)USB_QueueSweepConfigResponse(seq, status, mode, (uint8_t)reason);
 }
 
 bool USB_SendStatusEvent(uint8_t mode, uint8_t error)
