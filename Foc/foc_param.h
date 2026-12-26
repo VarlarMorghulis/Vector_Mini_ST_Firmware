@@ -78,7 +78,7 @@ typedef struct
 	uint32_t crc32;
 }InterfaceParam_TypeDef;
 
-#define PARAM_FLASH_VERSION 6U
+#define PARAM_FLASH_VERSION 7U
 
 /**
   * @brief  Handle t.

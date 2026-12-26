@@ -65,8 +65,8 @@ void Param_Return_Default(void)
 	MotorControl.current_output_limit 	= 5.0f;
 	MotorControl.speed_Acc      			= 50.0f * _2PI;
 	MotorControl.speed_Dec      			= 50.0f * _2PI;
-	MotorControl.speed_Kp 				= 0.05f;
-	MotorControl.speed_Ki 				= 0.5f;
+	MotorControl.speed_Kp 				= 0.25f;
+	MotorControl.speed_Ki 				= 2.5f;
 	MotorControl.pos_Acc      			= 10.0f * _2PI;
 	MotorControl.pos_Dec      			= 10.0f * _2PI;
 	MotorControl.speed_output_limit   	= 10.0f * _2PI;

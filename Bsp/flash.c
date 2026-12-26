@@ -231,17 +231,27 @@ void flash_read_param(void)
 			memmove(parameters + insert_offset + sizeof(float), parameters + insert_offset,
 			        param_size - sizeof(float) - insert_offset);
 			InterfaceParam.reserved_speed_pi_rate = 1.0f;
-			InterfaceParam.version = PARAM_FLASH_VERSION;
+			InterfaceParam.version = 6U;
 			InterfaceParam.payload_size = param_size;
 			InterfaceParam.crc32 = flash_crc32(parameters,
 								(uint32_t)offsetof(InterfaceParam_TypeDef, crc32));
 		}
 	}
-	if(InterfaceParam.version != PARAM_FLASH_VERSION ||
-	   InterfaceParam.payload_size != sizeof(InterfaceParam_TypeDef) ||
+	if((InterfaceParam.version != 6U && InterfaceParam.version != PARAM_FLASH_VERSION) ||
+	   InterfaceParam.payload_size != param_size ||
 	   InterfaceParam.crc32 != flash_crc32((const uint8_t *)&InterfaceParam,
-										(uint32_t)offsetof(InterfaceParam_TypeDef, crc32)))
+	                                      (uint32_t)offsetof(InterfaceParam_TypeDef, crc32)))
 		InterfaceParam.version = 0U;
+	/*v5/v6 stored normalized PI gains. Keep the response at the saved
+	  current limit, then store ampere-based gains on the next save.*/
+	else if(InterfaceParam.version == 6U)
+	{
+		InterfaceParam.speed_kp *= InterfaceParam.current_output_limit;
+		InterfaceParam.speed_ki *= InterfaceParam.current_output_limit;
+		InterfaceParam.version = PARAM_FLASH_VERSION;
+		InterfaceParam.crc32 = flash_crc32((const uint8_t *)&InterfaceParam,
+		                                  (uint32_t)offsetof(InterfaceParam_TypeDef, crc32));
+	}
 	Param_Download();
 
 	vPortFree(param_buffer);

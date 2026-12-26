@@ -188,22 +188,7 @@
         <Ww>
           <count>5</count>
           <WinNumber>1</WinNumber>
-          <ItemText>MTPA_FW</ItemText>
-        </Ww>
-        <Ww>
-          <count>6</count>
-          <WinNumber>1</WinNumber>
-          <ItemText>\\Vector_Mini_ST\../Foc/foc_task.c\MotorLimit</ItemText>
-        </Ww>
-        <Ww>
-          <count>7</count>
-          <WinNumber>1</WinNumber>
-          <ItemText>Fluxobserver</ItemText>
-        </Ww>
-        <Ww>
-          <count>8</count>
-          <WinNumber>1</WinNumber>
-          <ItemText>FOC_Profile,0x0A</ItemText>
+          <ItemText>OnBoard_Encoder,0x0A</ItemText>
         </Ww>
       </WatchWindow1>
       <MemoryWindow1>

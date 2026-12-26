@@ -3,17 +3,17 @@
 
 typedef struct
 {
-	/*reference value,feedback value*/
+	/*Mechanical speed (rad/s)*/
 	float ref_value,fbk_value;
-	/*Kp Ki*/
+	/*Kp (A per rad/s), Ki (A per rad)*/
 	float Kp,Ki;
-	/*error now,error_summation*/
-	float error,error_sum;
-	/*PID output*/
+	float error;        /*speed error (rad/s)*/
+	float error_sum;    /*integral current (A)*/
+	/*Signed current command (A)*/
 	float output;
 }PID_TypeDef;
 
-float Speed_PI_Ctrl(PID_TypeDef *PID);
+float Speed_PI_Ctrl(PID_TypeDef *PID, float current_limit);
 void Clear_PID_Param(PID_TypeDef *PID);
 
 #endif

@@ -136,12 +136,17 @@ void Task_Current_Mode(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl)
 void Task_Speed_Mode(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, PID_TypeDef *PID, Encoder_TypeDef *Encoder)
 {
 	static int speedloop_count;
+	const bool if_active = MotorControl->isUseSensorless && Sensorless.state == Sensorless_State_If;
 	(void)Encoder;
 	
 	if(++speedloop_count >= 2)
 	{
-		/*enable speed ramp*/
-		if(MotorControl->isUseSpeedRamp == true)
+		/*Start the speed ramp together with the I-F frame after alignment.*/
+		if(if_active && Sensorless.if_ctrl.phase == IF_Phase_Lock)
+		{
+			MotorControl->speed_Shadow = 0.0f;
+		}
+		else if(MotorControl->isUseSpeedRamp == true)
 		{
 			if(MotorControl->speed_ref > MotorControl->speed_Shadow)
 			{
@@ -174,7 +179,7 @@ void Task_Speed_Mode(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, PID_T
 		{
 			MotorControl->speed_Shadow = MotorControl->speed_ref;
 		}
-		if(!MotorControl->isUseSensorless || Sensorless.state != Sensorless_State_If)
+		if(!if_active)
 		{
 			PID->Kp = MotorControl->speed_Kp;
 			PID->Ki = MotorControl->speed_Ki;
@@ -185,8 +190,8 @@ void Task_Speed_Mode(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, PID_T
 				Sweep_SpeedStep(FOC, MotorControl);
 			PID->ref_value  = MotorControl->speed_Shadow;
 
-			MotorControl->is_ref = Speed_PI_Ctrl(PID) * MotorControl->current_output_limit;
-			if(Sweep.active && fast_abs(PID->output) >= 1.0f)
+			MotorControl->is_ref = Speed_PI_Ctrl(PID, MotorControl->current_output_limit);
+			if(Sweep.active && fast_abs(PID->output) >= MotorControl->current_output_limit)
 				Sweep_MarkSaturated(SWEEP_SAT_CURRENT);
 		}
 
@@ -194,12 +199,13 @@ void Task_Speed_Mode(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, PID_T
 	}
 
 	/* Angle and signed drag current must change on the same 20 kHz tick.
-	   Track the normalized torque so the PI inherits the load at handover. */
-	if(MotorControl->isUseSensorless && Sensorless.state == Sensorless_State_If)
+	   Track the applied current in amps for handover to the speed PI. */
+	if(if_active)
 	{
-		MotorControl->is_ref = Sensorless.if_ctrl.sign * Sensorless.if_ctrl.drag_current;
+		MotorControl->is_ref = Sensorless.if_ctrl.sign *
+			fast_min(Sensorless.if_ctrl.drag_current, MotorControl->current_output_limit);
 		PID->error = 0.0f;
-		PID->output = constrain(MotorControl->is_ref / MotorControl->current_output_limit, -1.0f, 1.0f);
+		PID->output = MotorControl->is_ref;
 		PID->error_sum = PID->output;
 	}
 
@@ -251,7 +257,7 @@ void Task_Position_Mode(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, PI
 		PID->Kp = MotorControl->speed_Kp;
 		PID->Ki = MotorControl->speed_Ki;
 		PID->fbk_value = FOC->vel_m;
-		MotorControl->is_ref = Speed_PI_Ctrl(PID) * MotorControl->current_output_limit;
+		MotorControl->is_ref = Speed_PI_Ctrl(PID, MotorControl->current_output_limit);
 	}
 
 	if(MotorControl->isUseMTPA_FW)

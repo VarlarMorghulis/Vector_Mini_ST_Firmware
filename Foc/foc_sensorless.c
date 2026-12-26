@@ -9,8 +9,10 @@ extern MotorLimit_TypeDef MotorLimit;
 #define IF_SPEED_ZERO_EPS   (0.05f * _2PI)
 #define IF_CURR_RAMP_TIME   0.015f
 #define IF_HOLD_TIME        0.03f
+#define IF_TAPER_TIME       0.06f
+#define IF_TAPER_RATIO      0.4f
 #define IF_REENTRY_RATIO    0.85f
-#define SL_BLEND_TIME       0.02f
+#define SL_BLEND_TIME       0.04f
 #define SL_PLL_KP           800.0f
 #define SL_PLL_KI           160000.0f
 
@@ -21,6 +23,11 @@ static float wrap_pi(float a)
 	else if(a < -_PI)
 		a += _2PI;
 	return a;
+}
+
+static float smoothstep(float t)
+{
+	return t * t * (3.0f - 2.0f * t);
 }
 
 static float step_towards(float value, float target, float step)
@@ -136,17 +143,18 @@ static void Fluxobserver_Update(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorCon
 	*         live angle so the frame handover is bumpless
  **/
 static void Sensorless_IfEnter(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl,
-	Sensorless_TypeDef *Sensorless, bool from_stall)
+	Sensorless_TypeDef *Sensorless, float omega_e, bool from_stall)
 {
 	SensorlessIF_TypeDef *IF = &Sensorless->if_ctrl;
 
 	Sensorless->state = Sensorless_State_If;
 	IF->theta_e = FOC->theta_e;
 	IF->timer   = 0.0f;
-	Sensorless->blend_err    = 0.0f;
-	Sensorless->redrag_timer = 0.0f;
+	Sensorless->blend_err     = 0.0f;
+	Sensorless->blend_vel_err = 0.0f;
+	Sensorless->redrag_timer  = 0.0f;
 
-	if(from_stall || fast_abs(FOC->vel_e) < 0.25f * MotorControl->sl_if_speed)
+	if(from_stall || fast_abs(omega_e) < 0.25f * MotorControl->sl_if_speed)
 	{
 		IF->rate = 0.0f;
 		IF->sign = (MotorControl->ModeNow == Speed_Mode)
@@ -157,7 +165,7 @@ static void Sensorless_IfEnter(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorCont
 	}
 	else
 	{
-		IF->rate = FOC->vel_e;
+		IF->rate = omega_e;
 		IF->sign = (IF->rate >= 0.0f) ? 1.0f : -1.0f;
 		IF->drag_current = fast_max(0.0f, MotorControl->is_ref * IF->sign);
 		IF->phase = IF_Phase_Run;
@@ -177,6 +185,7 @@ static void Sensorless_Reset(Fluxobserver_TypeDef *Fluxobserver, Sensorless_Type
 	Sensorless->if_ctrl.sign         = 1.0f;
 	Sensorless->if_ctrl.drag_current = 0.0f;
 	Sensorless->blend_err            = 0.0f;
+	Sensorless->blend_vel_err        = 0.0f;
 	Sensorless->redrag_timer         = 0.0f;
 
 	Fluxobserver->i_alpha_last = 0.0f;
@@ -214,8 +223,12 @@ static void IF_Update(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl,
 
 	if(MotorControl->ModeNow == Speed_Mode)
 	{
-		float target_we = MotorControl->speed_Shadow * (float)MotorControl->motor_pole_pairs;
-		float i_target  = MotorControl->current_output_limit;
+		float target_we  = MotorControl->speed_Shadow * (float)MotorControl->motor_pole_pairs;
+		float i_target   = MotorControl->current_output_limit;
+		float ramp_slope = (target_we >= IF->rate) ? MotorControl->speed_Acc : MotorControl->speed_Dec;
+
+		if(MotorControl->isUseSpeedRamp && ramp_slope > 0.0f)
+			accel = ramp_slope * (float)MotorControl->motor_pole_pairs;
 
 		switch(IF->phase)
 		{
@@ -264,13 +277,9 @@ static void IF_Update(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl,
 			{
 				float clamped_we = constrain(target_we, -MotorControl->sl_if_speed, MotorControl->sl_if_speed);
 				float prev_rate  = IF->rate;
-				float ramp_slope = (clamped_we >= IF->rate) ? MotorControl->speed_Acc : MotorControl->speed_Dec;
-				float run_accel  = (MotorControl->isUseSpeedRamp && ramp_slope > 0.0f)
-					? (ramp_slope * (float)MotorControl->motor_pole_pairs)
-					: accel;
 
 				IF->drag_current = step_towards(IF->drag_current, i_target, (i_target / IF_CURR_RAMP_TIME) * Current_Ts);
-				IF->rate = step_towards(IF->rate, clamped_we, run_accel * Current_Ts);
+				IF->rate = step_towards(IF->rate, clamped_we, accel * Current_Ts);
 
 				if((prev_rate * IF->rate <= 0.0f) && (clamped_we * IF->sign < 0.0f))
 				{
@@ -288,10 +297,9 @@ static void IF_Update(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl,
 					IF->drag_current = 0.0f;
 					IF->phase = IF_Phase_Park;
 				}
-				else if(fast_abs(target_we) >= MotorControl->sl_if_speed &&
-				        fast_abs(IF->rate) >= MotorControl->sl_if_speed * 0.995f)
+				else if(target_we * IF->sign >= MotorControl->sl_if_speed &&
+				        IF->rate * IF->sign >= MotorControl->sl_if_speed * 0.995f)
 				{
-					IF->sign  = (IF->rate >= 0.0f) ? 1.0f : -1.0f;
 					IF->rate  = IF->sign * MotorControl->sl_if_speed;
 					IF->timer = 0.0f;
 					Fluxobserver_Seed(FOC, MotorControl, Fluxobserver, IF->theta_e, IF->sign, IF->rate);
@@ -301,24 +309,28 @@ static void IF_Update(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl,
 			break;
 
 			case IF_Phase_Hold:
-				IF->drag_current = step_towards(IF->drag_current, i_target, (i_target / IF_CURR_RAMP_TIME) * Current_Ts);
 				if(target_we * IF->sign < MotorControl->sl_if_speed * IF_REENTRY_RATIO)
 				{
 					IF->phase = IF_Phase_Run;
+					IF->timer = 0.0f;
 					IF->theta_e = normalizeAngle(IF->theta_e - IF->rate * Current_Ts);
 				}
 				else
 				{
-					IF->rate    = IF->sign * MotorControl->sl_if_speed;
+					/*Keep ramping while the PLL settles and drag current tapers.*/
+					IF->rate    = step_towards(IF->rate, target_we, accel * Current_Ts);
 					IF->theta_e = normalizeAngle(IF->theta_e - IF->rate * Current_Ts);
 					Fluxobserver_Update(FOC, MotorControl, Fluxobserver);
 					IF->timer += Current_Ts;
-					if(IF->timer >= IF_HOLD_TIME)
+					/*Let the PLL settle at full current, then unload the drag
+					  frame while the speed PI still tracks the signed current.*/
+					float t = constrain((IF->timer - IF_HOLD_TIME) / IF_TAPER_TIME, 0.0f, 1.0f);
+					float hold_current = i_target * (1.0f - (1.0f - IF_TAPER_RATIO) * smoothstep(t));
+					IF->drag_current = step_towards(IF->drag_current, hold_current, (i_target / IF_CURR_RAMP_TIME) * Current_Ts);
+					if(t >= 1.0f)
 					{
-						Sensorless->blend_err     = wrap_pi(IF->theta_e - Fluxobserver->pll_phase);
-						MotorControl->speed_Shadow = Fluxobserver->omega_e * Sensorless->inv_pole_pairs;
-						Sensorless->state         = Sensorless_State_Flux;
-						Sensorless->redrag_timer  = 0.0f;
+						MotorControl->speed_Shadow = IF->rate * Sensorless->inv_pole_pairs;
+						Sensorless->state = Sensorless_State_Flux;
 					}
 				}
 			break;
@@ -371,11 +383,7 @@ static void IF_Update(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl,
 				Fluxobserver_Update(FOC, MotorControl, Fluxobserver);
 				IF->timer += Current_Ts;
 				if(IF->timer >= IF_HOLD_TIME)
-				{
-					Sensorless->blend_err    = wrap_pi(IF->theta_e - Fluxobserver->pll_phase);
-					Sensorless->state        = Sensorless_State_Flux;
-					Sensorless->redrag_timer = 0.0f;
-				}
+					Sensorless->state = Sensorless_State_Flux;
 			break;
 		}
 	}
@@ -411,7 +419,9 @@ void Sensorless_ParamInit(Fluxobserver_TypeDef *Fluxobserver, Sensorless_TypeDef
 void Sensorless_Update(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, Fluxobserver_TypeDef *Fluxobserver, Sensorless_TypeDef *Sensorless)
 {
 	float theta_out;
-	float omega_out;
+	float omega_fbk;
+	float omega_frame;
+	SensorlessIF_TypeDef *IF = &Sensorless->if_ctrl;
 	int32_t pole_pairs;
 
 	/*disabled: park the chain so the next start begins from the I-F drag*/
@@ -435,42 +445,54 @@ void Sensorless_Update(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, Flu
 	if(Sensorless->state == Sensorless_State_If)
 	{
 		IF_Update(FOC, MotorControl, Fluxobserver, Sensorless);
-		if(Sensorless->state == Sensorless_State_If)
+		theta_out = IF->theta_e;
+		omega_frame = omega_fbk = IF->rate;
+		if(Sensorless->state == Sensorless_State_Flux)
 		{
-			theta_out = Sensorless->if_ctrl.theta_e;
-			omega_out = Sensorless->if_ctrl.rate;
-		}
-		else
-		{
-			theta_out = normalizeAngle(Fluxobserver->pll_phase + Sensorless->blend_err);
-			omega_out = Fluxobserver->omega_e;
+			Sensorless->blend_err     = wrap_pi(IF->theta_e - Fluxobserver->pll_phase);
+			Sensorless->blend_vel_err = IF->rate - Fluxobserver->omega_e;
+			IF->timer = 0.0f;
+			Sensorless->redrag_timer = 0.0f;
 		}
 	}
 	else
 	{
 		Fluxobserver_Update(FOC, MotorControl, Fluxobserver);
-		Sensorless->blend_err = step_towards(Sensorless->blend_err, 0.0f, (_PI * 0.5f / SL_BLEND_TIME) * Current_Ts);
-		theta_out = normalizeAngle(Fluxobserver->pll_phase + Sensorless->blend_err);
-		omega_out = Fluxobserver->omega_e;
+		theta_out = Fluxobserver->pll_phase;
+		omega_frame = omega_fbk = Fluxobserver->omega_e;
+		if(IF->timer < SL_BLEND_TIME)
+		{
+			IF->timer += Current_Ts;
+			float t = fast_min(IF->timer / SL_BLEND_TIME, 1.0f);
+			float k = smoothstep(t);
+			theta_out = normalizeAngle(theta_out + (1.0f - k) * Sensorless->blend_err);
+			/*Preserve PLL acceleration by fading only the initial speed offset.*/
+			if(MotorControl->ModeNow == Speed_Mode)
+				omega_fbk += (1.0f - k) * Sensorless->blend_vel_err;
+			else
+				omega_fbk = IF->rate + k * (omega_fbk - IF->rate);
+			/*omega_frame = -d(theta_out)/dt. Only the current loop needs
+			  the phase correction rate, not the mechanical speed PI.*/
+			omega_frame += Sensorless->blend_err * (6.0f / SL_BLEND_TIME) * t * (1.0f - t);
+		}
 	}
 
 	/*theta_out is already normalized to [0, 2*pi); pre-launch Window 2 CORDIC
 	  for Park_Transform while CPU runs re-entry checks & mechanical velocity math*/
 	FOC->theta_e = theta_out;
 	CORDIC_SinCos_StartNorm(theta_out);
-	FOC->vel_e = omega_out;
-	FOC->vel_m = omega_out * Sensorless->inv_pole_pairs;
+	FOC->vel_e = omega_frame;
+	FOC->vel_m = omega_fbk * Sensorless->inv_pole_pairs;
 
 	if(Sensorless->state == Sensorless_State_Flux)
 	{
-		/* At handover speed_Shadow was seeded from the observer. Use the
-		   actual command to distinguish a requested stop from a slow estimate. */
+		/*Use the actual command and raw PLL speed for re-entry checks.*/
 		float target_we = MotorControl->speed_ref * (float)pole_pairs;
 		if(MotorControl->ModeNow == Speed_Mode &&
 		   fast_abs(Fluxobserver->omega_e) < MotorControl->sl_if_speed * IF_REENTRY_RATIO &&
 		   (fast_abs(target_we) < MotorControl->sl_if_speed * IF_REENTRY_RATIO || target_we * Fluxobserver->omega_e < 0.0f))
 		{
-			Sensorless_IfEnter(FOC, MotorControl, Sensorless, false);
+			Sensorless_IfEnter(FOC, MotorControl, Sensorless, Fluxobserver->omega_e, false);
 		}
 		else
 		{
@@ -487,7 +509,7 @@ void Sensorless_Update(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, Flu
 				Sensorless->redrag_timer = 0.0f;
 
 			if(below_redrag && Sensorless->redrag_timer >= MotorControl->sl_redrag_hyst)
-				Sensorless_IfEnter(FOC, MotorControl, Sensorless, true);
+				Sensorless_IfEnter(FOC, MotorControl, Sensorless, Fluxobserver->omega_e, true);
 		}
 	}
 }

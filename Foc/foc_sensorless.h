@@ -39,16 +39,14 @@ typedef struct
 	float pll_phase,pll_omega;
 }Fluxobserver_TypeDef;
 
-/*openloop I-F drag (VESC timer_update + m_phase_observer_override): frame
-  angle driven by a lock->ramp->hold speed profile, amplitude follows
-  drag_current in Speed_Mode or is_ref in Current_Mode, flux observer
-  seeded and converged during hold for a bumpless handover*/
+/*I-F drag: during Hold the observer settles while Speed_Mode continues
+  the ramp and tapers drag_current. Current_Mode holds the handover speed.*/
 typedef struct
 {
 	SensorlessIfPhase_TypeDef phase;
 	float theta_e;				/*drag frame angle (elec rad)*/
 	float rate;					/*current profile rate (elec rad/s, omega-convention sign)*/
-	float timer;				/*profile time (s)*/
+	float timer;				/*phase time, reused for the blend after handover (s)*/
 	float sign;					/*drag direction (+1.0 or -1.0)*/
 	float drag_current;			/*unsigned drag current amplitude for Speed_Mode (A)*/
 }SensorlessIF_TypeDef;
@@ -57,7 +55,8 @@ typedef struct
 {
 	SensorlessState_TypeDef state;
 	SensorlessIF_TypeDef if_ctrl;
-	float blend_err;			/*handover angle residual decayed to 0 over SL_BLEND_TIME (rad)*/
+	float blend_err;			/*initial wrapped I-F minus PLL phase at handover (rad)*/
+	float blend_vel_err;		/*initial I-F minus PLL speed (elec rad/s)*/
 	float redrag_timer;			/*time spent below the current-mapped re-drag speed (s)*/
 	int32_t pole_pairs_cached;
 	float inv_pole_pairs;

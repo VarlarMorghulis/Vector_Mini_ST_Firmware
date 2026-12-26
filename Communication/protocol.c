@@ -326,8 +326,8 @@ static VL_Status_TypeDef VL_WriteParam(uint16_t param_id, float value)
 				FOC_UpdateCurrentPI(&MotorControl);
 			}
 			return VL_STATUS_OK;
-		case VL_PARAM_MOTOR_CONTROL_SPEED_KP: if(value<0.01f || value>2) return VL_STATUS_OUT_OF_RANGE; MotorControl.speed_Kp=value; return VL_STATUS_OK;
-		case VL_PARAM_MOTOR_CONTROL_SPEED_KI: if(value<0 || value>2) return VL_STATUS_OUT_OF_RANGE; MotorControl.speed_Ki=value; return VL_STATUS_OK;
+		case VL_PARAM_MOTOR_CONTROL_SPEED_KP: if(value<0.001f || value>80) return VL_STATUS_OUT_OF_RANGE; MotorControl.speed_Kp=value; return VL_STATUS_OK;
+		case VL_PARAM_MOTOR_CONTROL_SPEED_KI: if(value<0 || value>80) return VL_STATUS_OUT_OF_RANGE; MotorControl.speed_Ki=value; return VL_STATUS_OK;
 		case VL_PARAM_MOTOR_CONTROL_SPEED_ACC: if(value<0 || value>1000) return VL_STATUS_OUT_OF_RANGE; MotorControl.speed_Acc=value*_2PI; return VL_STATUS_OK;
 		case VL_PARAM_MOTOR_CONTROL_SPEED_DEC: if(value<0 || value>1000) return VL_STATUS_OUT_OF_RANGE; MotorControl.speed_Dec=value*_2PI; return VL_STATUS_OK;
 		case VL_PARAM_MOTOR_CONTROL_POS_KP: if(value<0.01f || value>100) return VL_STATUS_OUT_OF_RANGE; MotorControl.pos_Kp=value; return VL_STATUS_OK;
