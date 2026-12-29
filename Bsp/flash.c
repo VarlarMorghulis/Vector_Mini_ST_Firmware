@@ -5,6 +5,7 @@
 #include <string.h>
 #include "FreeRTOS.h"
 #include "foc_param.h"
+#include "foc_calibration.h"
 
 #define FLASH_PROGRAM_UNIT_SIZE  8U
 /*param page sits right above the app region (see Vector_Mini_ST.sct); the
@@ -21,7 +22,7 @@ _Static_assert(sizeof(InterfaceParam_TypeDef) < FLASH_PAGE_SIZE,
 			   "parameter block must fit within one Flash page");
 #endif
 
-static uint32_t flash_crc32(const uint8_t *data, uint32_t size)
+uint32_t flash_crc32(const uint8_t *data, uint32_t size)
 {
 	uint32_t crc = 0xFFFFFFFFU;
 	for(uint32_t i = 0U; i < size; i++)
@@ -255,4 +256,40 @@ void flash_read_param(void)
 	Param_Download();
 
 	vPortFree(param_buffer);
+}
+
+/* Page 59 stays compatible with v7. Page 60 holds the entire map, page 61
+   holds its validity record. Commit the record only after verifying the data. */
+typedef struct
+{
+	int16_t map[COG_POINTS];
+	uint32_t key;
+	uint32_t crc;
+}CoggingRecord;
+
+static const CoggingRecord *const cogging =
+	(const CoggingRecord *)(ADDR_FLASH_PAGE_59 + FLASH_PAGE_SIZE);
+
+const int16_t *flash_load_cogging(uint32_t encoder_key)
+{
+	if(cogging->key != encoder_key ||
+	   cogging->crc != flash_crc32((const uint8_t *)cogging->map, sizeof(cogging->map)))
+		return NULL;
+	return cogging->map;
+}
+
+bool flash_clear_cogging(void)
+{
+	return cogging->key == 0xFFFFFFFFU ||
+	       flash_erase_by_size((uint32_t)&cogging->key, FLASH_PROGRAM_UNIT_SIZE);
+}
+
+bool flash_save_cogging(const int16_t *map, uint32_t encoder_key)
+{
+	uint32_t record[2] = {encoder_key, flash_crc32((const uint8_t *)map, sizeof(cogging->map))};
+	return flash_erase_by_size((uint32_t)cogging, sizeof(*cogging)) &&
+	       flash_write_data((uint32_t)cogging->map, map, sizeof(cogging->map)) &&
+	       memcmp(cogging->map, map, sizeof(cogging->map)) == 0 &&
+	       flash_write_data((uint32_t)&cogging->key, record, sizeof(record)) &&
+	       cogging->key == record[0] && cogging->crc == record[1];
 }

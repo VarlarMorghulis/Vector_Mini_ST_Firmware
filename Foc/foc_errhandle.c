@@ -75,7 +75,8 @@ void ModeSwitch_Handle(ModeNow_TypeDef mode_set)
 	if(MotorControl.ModeNow == Motor_Disable && ModeLast == Motor_Disable && MotorControl.ErrorNow == No_Error)
 	{
 		Encoder_TypeDef *primary_enc = Encoder_GetPrimary(&OnBoard_Encoder, &External_Encoder);
-		if((mode_set == Calib_EncoderOffset || mode_set == Position_Mode || mode_set == Set_ZeroPosition) &&
+		if((mode_set == Calib_EncoderOffset || mode_set == Calib_Anticogging ||
+		    mode_set == Position_Mode || mode_set == Set_ZeroPosition) &&
 		   (MotorControl.isUseSensorless || primary_enc == NULL))
 		{
 			return;

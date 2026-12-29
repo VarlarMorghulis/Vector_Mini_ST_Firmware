@@ -69,6 +69,7 @@ typedef struct
 	bool isUseMTPA_FW;
 	
 	bool isUseCurrentDecoupling;
+	bool isUseAnticogging;
 	float current_bandwidth;
 
 	/*stator current magnitude command (A, signed for torque direction), split

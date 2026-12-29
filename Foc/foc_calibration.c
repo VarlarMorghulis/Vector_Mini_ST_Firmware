@@ -4,9 +4,14 @@
 #include <string.h>
 #include "FreeRTOS.h"
 #include "task.h"
+#include "flash.h"
 #include "utils.h"
 #include "foc_errhandle.h"
+#include "foc_sweep.h"
 #include "hw_conf.h"
+
+extern volatile ModeNow_TypeDef ModeLast;
+static void AntiCogging_Service(void);
 
 /*encoder offset samples, int16 keeps the error lossless (cpr <= 32768) at half
   the heap block: 21 pole pairs need 21*128*2 = 5376 bytes instead of 10752,
@@ -61,6 +66,8 @@ void Calib_Abort(void)
 void Calib_Encoder_Service(void)
 {
 	Calib_Encoder_Req_TypeDef request;
+
+	AntiCogging_Service();
 
 	/*Clear before processing so a request posted while the heap operation runs
 	  remains pending for the next service pass.*/
@@ -837,5 +844,368 @@ void Task_Calib_Encoder(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, En
 	}
 
 	loop_count++;
+}
+
+/* ---------------- Anti-cogging calibration & feedforward ---------------- */
+
+#define ANTICOGGING_FADE_START_TURNS_S  2.0f
+#define ANTICOGGING_FADE_END_TURNS_S    5.0f
+
+volatile AntiCogging_TypeDef AntiCogging;
+
+/* One full turn per pass, always paired at the same mechanical speed.
+   Keep the last pair at low speed to refine the slow-motion estimate. */
+static const float cog_speeds[] = {0.4f, -0.4f, 0.2f, -0.2f, 0.1f, -0.1f, 0.1f, -0.1f};
+enum { COG_MASK = COG_POINTS - 1, COG_SCALE = 4096 };
+
+typedef struct
+{
+	int16_t map[COG_POINTS];       /* learned current, 4096 units/A */
+	int16_t residual[COG_POINTS];  /* temporary PI correction for a pair */
+}CogWorkspace;
+
+static CogWorkspace *cog_work;
+static struct
+{
+	uint32_t ticks, samples;
+	int bin;
+	float sum, dc, speed;
+	uint16_t pass, bins;
+	bool odd, aligned;
+}cog_cal;
+
+static Encoder_TypeDef *cog_primary;
+static int cog_direction, cog_offset, cog_poles;
+static Encoder_Type cog_type;
+static volatile bool cog_invalidate;
+
+static void cog_bind_encoder(Encoder_TypeDef *enc)
+{
+	cog_primary = enc;
+	cog_direction = enc->dir;
+	cog_type = enc->type;
+	cog_offset = enc->offset;
+	cog_poles = MotorControl.motor_pole_pairs;
+}
+
+/* The mechanical user zero and SPI clock do not define the lookup frame. */
+static uint32_t cog_encoder_key(void)
+{
+	uint32_t key[] = {1U, cog_primary->source, cog_type, cog_direction, cog_offset, cog_poles,
+		flash_crc32((const uint8_t *)cog_primary->offset_lut, sizeof(cog_primary->offset_lut))};
+	return flash_crc32((const uint8_t *)key, sizeof(key)) & 0x7FFFFFFFU;
+}
+
+void AntiCogging_Init(Encoder_TypeDef *enc)
+{
+	if(enc != NULL)
+	{
+		cog_bind_encoder(enc);
+		AntiCogging.map = flash_load_cogging(cog_encoder_key());
+		AntiCogging.valid = AntiCogging.map != NULL;
+	}
+	if(!AntiCogging.valid)
+		cog_invalidate = true; /* clear stale metadata once, including a boot with no encoder */
+}
+
+void AntiCogging_CheckEncoder(Encoder_TypeDef *enc)
+{
+	if(!AntiCogging.valid && ModeLast != Calib_Anticogging)
+		return;
+	if(enc == NULL || enc != cog_primary || enc->dir != cog_direction || enc->type != cog_type ||
+	   enc->offset != cog_offset || MotorControl.motor_pole_pairs != cog_poles ||
+	   MotorControl.ModeNow == Calib_EncoderOffset || MotorControl.ModeNow == Default_Param)
+	{
+		AntiCogging.valid = false;
+		AntiCogging.map = NULL;
+		AntiCogging.state = COG_INVALID;
+		cog_invalidate = true;
+		if(MotorControl.ModeNow == Calib_Anticogging)
+			Set_ModeNow(Motor_Disable);
+	}
+}
+
+/* Called by the 1 ms calibration task. Never allocate or erase in the ADC ISR. */
+static void AntiCogging_Service(void)
+{
+	if(cog_invalidate && ModeLast == Motor_Disable)
+	{
+		taskENTER_CRITICAL();
+		if(MotorControl.ModeNow == Motor_Disable)
+		{
+			if(!flash_clear_cogging())
+				AntiCogging.state = COG_FLASH_ERROR;
+			cog_invalidate = false;
+		}
+		taskEXIT_CRITICAL();
+	}
+
+	if(AntiCogging.state == COG_PREPARE)
+	{
+		if(cog_work == NULL)
+			cog_work = pvPortMalloc(sizeof(*cog_work));
+		if(cog_work != NULL)
+			memset(cog_work, 0, sizeof(*cog_work));
+
+		taskENTER_CRITICAL();
+		if(AntiCogging.state == COG_PREPARE)
+			AntiCogging.state = cog_work ? COG_RAMP : COG_NO_MEMORY;
+		taskEXIT_CRITICAL();
+	}
+	else if(cog_work != NULL && ModeLast != Calib_Anticogging && AntiCogging.state != COG_SAVING)
+	{
+		vPortFree(cog_work);
+		cog_work = NULL;
+	}
+}
+
+/* Flash task, after the normal PWM shutdown. Do not save unrelated RAM parameters. */
+void AntiCogging_Save(void)
+{
+	int32_t sum = 0;
+	for(unsigned i = 0; i < COG_POINTS; ++i)
+		sum += cog_work->map[i];
+	int32_t mean = sum / (int32_t)COG_POINTS;
+	const int32_t bound = COG_SCALE / 2;
+	for(unsigned i = 0; i < COG_POINTS; ++i)
+	{
+		int32_t value = cog_work->map[i] - mean;
+		cog_work->map[i] = (int16_t)(value > bound ? bound : value < -bound ? -bound : value);
+	}
+
+	uint32_t key = cog_encoder_key();
+	AntiCogging.valid = false;
+	AntiCogging.map = NULL;
+	if(flash_save_cogging(cog_work->map, key))
+	{
+		AntiCogging.map = flash_load_cogging(key);
+		AntiCogging.valid = AntiCogging.map != NULL;
+	}
+	cog_invalidate = false;
+	AntiCogging.state = AntiCogging.valid ? COG_DONE : COG_FLASH_ERROR;
+}
+
+void AntiCogging_Stop(void)
+{
+	if((AntiCogging.state >= COG_PREPARE && AntiCogging.state <= COG_BRAKE) ||
+	   (AntiCogging.state == COG_SAVING && MotorControl.ModeNow != Save_Param))
+		AntiCogging.state = COG_ABORTED;
+}
+
+/* Both supported CPRs are powers of two. Use the low 4 or 5 bits for interpolation. */
+static float cog_lookup(const int16_t *map, const Encoder_TypeDef *enc)
+{
+	unsigned shift = enc->resolution - COG_BITS;
+	unsigned count = enc->count_in_cpr;
+	unsigned i = count >> shift;
+	unsigned fraction = count & ((1U << shift) - 1U);
+	float t = (float)fraction * (COG_POINTS * enc->one_by_cpr);
+	return (map[i] + t * (map[(i + 1U) & COG_MASK] - map[i])) * (1.0f / COG_SCALE);
+}
+
+float AntiCogging_Current(const Encoder_TypeDef *enc, float velocity)
+{
+	float current = 0.0f;
+	if(MotorControl.isUseAnticogging && AntiCogging.valid && enc != NULL &&
+	   !MotorControl.isUseSensorless && !Sweep.active)
+	{
+		float speed = fast_abs(velocity) * ONE_BY_2PI;
+		if(speed < ANTICOGGING_FADE_END_TURNS_S)
+		{
+			current = cog_lookup(AntiCogging.map, enc);
+			if(speed > ANTICOGGING_FADE_START_TURNS_S)
+			{
+				float t = (ANTICOGGING_FADE_END_TURNS_S - speed) /
+				          (ANTICOGGING_FADE_END_TURNS_S - ANTICOGGING_FADE_START_TURNS_S);
+				current *= t * t * (3.0f - 2.0f * t);
+			}
+		}
+	}
+	return current;
+}
+
+static void cog_fail(CogState reason)
+{
+	AntiCogging.state = reason;
+	Set_ModeNow(Motor_Disable);
+}
+
+/* Nearest-node bins match the interpolation knots in either direction. Wait
+   for the first boundary, then require exactly one complete revolution. */
+static void cog_sample(const Encoder_TypeDef *enc, float correction)
+{
+	unsigned shift = enc->resolution - COG_BITS;
+	int bin = ((enc->count_in_cpr + (1 << (shift - 1))) >> shift) & COG_MASK;
+	int step = cog_cal.speed > 0.0f ? 1 : -1;
+	if(bin != cog_cal.bin)
+	{
+		/* Ignore one-count jitter back across the last boundary. */
+		if(bin == ((cog_cal.bin - step) & COG_MASK))
+			return;
+		if(bin != ((cog_cal.bin + step) & COG_MASK))
+		{
+			cog_fail(COG_TRACKING_ERROR);
+			return;
+		}
+
+		if(cog_cal.aligned)
+		{
+			/* PI residual excludes the current map already being applied.
+			   512 counts/A accommodates the full calibration current range. */
+			float avg = cog_cal.sum * 512.0f / (float)cog_cal.samples;
+			if((cog_cal.pass & 1U) != 0U)
+				cog_work->residual[cog_cal.bin] = (int16_t)avg;
+			else
+			{
+				int16_t pair = (int16_t)(0.5f * (avg + cog_work->residual[cog_cal.bin]));
+				cog_work->residual[cog_cal.bin] = pair;
+				cog_cal.dc += pair;
+			}
+			if(++cog_cal.bins == COG_POINTS)
+			{
+				cog_cal.ticks = 0;
+				if((cog_cal.pass & 1U) != 0U)
+				{
+					++cog_cal.pass;
+					AntiCogging.state = COG_RAMP;
+				}
+				else
+				{
+					cog_cal.dc *= 1.0f / COG_POINTS;
+					AntiCogging.state = COG_UPDATE;
+				}
+				return;
+			}
+		}
+		cog_cal.aligned = true;
+		cog_cal.bin = bin;
+		cog_cal.sum = 0.0f;
+		cog_cal.samples = 0;
+	}
+	cog_cal.sum += correction;
+	++cog_cal.samples;
+}
+
+/* Spread the update over 1024 speed ticks. A circular [1 2 1]/4 filter
+   rejects bin noise without shifting the map. Learn half the paired residual. */
+static void cog_update_node(unsigned i, float limit)
+{
+	float residual = (cog_work->residual[(i - 1U) & COG_MASK] +
+	                  2 * cog_work->residual[i] + cog_work->residual[(i + 1U) & COG_MASK]) * 0.25f;
+	float next = cog_work->map[i] + (residual - cog_cal.dc) * (0.5f * COG_SCALE / 512.0f);
+	float bound = fast_min(0.5f, 0.5f * limit) * COG_SCALE;
+	cog_work->map[i] = (int16_t)constrain(next, -bound, bound);
+}
+
+static void cog_speed_step(FOC_TypeDef *foc, MotorControl_TypeDef *mc, PID_TypeDef *pid, Encoder_TypeDef *enc)
+{
+	float target = AntiCogging.state == COG_BRAKE ? 0.0f : cog_speeds[cog_cal.pass - 1U];
+	const float limit = mc->calib_current;
+	cog_cal.speed += constrain(target - cog_cal.speed, -Speed_Ts, Speed_Ts); /* 1 turn/s^2 */
+	mc->speed_Shadow = cog_cal.speed * _2PI;
+	pid->ref_value = mc->speed_Shadow;
+	pid->fbk_value = foc->vel_m;
+	pid->Kp = mc->speed_Kp;
+	pid->Ki = mc->speed_Ki;
+	float ff = cog_lookup(cog_work->map, enc);
+	mc->is_ref = Speed_PI_Ctrl(pid, limit, ff);
+
+	++cog_cal.ticks;
+	switch(AntiCogging.state)
+	{
+		case COG_RAMP:
+		case COG_BRAKE:
+			if(cog_cal.ticks > 30000U)
+				cog_fail(COG_TRACKING_ERROR);
+			else if(fast_abs(cog_cal.speed - target) < 1e-6f &&
+			        cog_cal.ticks >= 12000U && fast_abs(pid->error) < 0.05f * _2PI)
+			{
+				if(AntiCogging.state == COG_BRAKE)
+				{
+					AntiCogging.state = COG_SAVING;
+					Set_ModeNow(Save_Param);
+					break;
+				}
+				cog_cal.ticks = 0;
+				cog_cal.dc = 0.0f;
+				cog_cal.aligned = false;
+				cog_cal.samples = 0;
+				cog_cal.bin = ((enc->count_in_cpr + (enc->cpr >> (COG_BITS + 1))) >>
+				               (enc->resolution - COG_BITS)) & COG_MASK;
+				cog_cal.bins = 0;
+				AntiCogging.state = COG_SAMPLE;
+			}
+			break;
+
+		case COG_SAMPLE:
+			if(fast_abs(mc->is_ref) >= limit || fast_abs(foc->duty) >= 1.0f)
+				cog_fail(COG_SATURATED);
+			else if(cog_cal.ticks * Speed_Ts * fast_abs(target) > 1.5f || cog_cal.samples > 2000U)
+				cog_fail(COG_TRACKING_ERROR);
+			else
+				cog_sample(enc, mc->is_ref - ff);
+			break;
+
+		case COG_UPDATE:
+			cog_update_node(cog_cal.ticks - 1U, limit);
+			if(cog_cal.ticks == COG_POINTS)
+			{
+				cog_cal.ticks = 0;
+				if(cog_cal.pass == sizeof(cog_speeds) / sizeof(cog_speeds[0]))
+					AntiCogging.state = COG_BRAKE;
+				else
+				{
+					++cog_cal.pass;
+					AntiCogging.state = COG_RAMP;
+				}
+			}
+			break;
+		default: break;
+	}
+}
+
+void Task_Calib_AntiCogging(FOC_TypeDef *foc, MotorControl_TypeDef *mc,
+                            PID_TypeDef *pid, Encoder_TypeDef *enc)
+{
+	if(ModeLast != Calib_Anticogging)
+	{
+		if(ModeLast != Motor_Disable || mc->isUseSensorless || enc == NULL ||
+		   enc->count_in_cpr_prev < 0 || mc->iq_Kp <= 0.0f || mc->speed_Kp <= 0.0f ||
+		   mc->calib_current <= 0.0f ||
+		   mc->speed_output_limit < cog_speeds[0] * _2PI || Sweep.active)
+		{
+			cog_fail(COG_INVALID);
+			return;
+		}
+		cog_bind_encoder(enc);
+		Clear_PID_Param(pid);
+		memset(&cog_cal, 0, sizeof(cog_cal));
+		mc->is_ref = 0.0f;
+		cog_cal.pass = 1U;
+		AntiCogging.state = COG_PREPARE;
+	}
+
+	if(AntiCogging.state == COG_NO_MEMORY || mc->isUseSensorless)
+	{
+		cog_fail(mc->isUseSensorless ? COG_INVALID : COG_NO_MEMORY);
+		return;
+	}
+	if(fast_abs(foc->vel_m) > _2PI) /* calibration commands at most 0.4 turn/s */
+	{
+		cog_fail(COG_TRACKING_ERROR);
+		return;
+	}
+	if(AntiCogging.state == COG_PREPARE)
+		return;
+	cog_cal.odd = !cog_cal.odd;
+	if(cog_cal.odd)
+		cog_speed_step(foc, mc, pid, enc);
+
+	if(mc->ModeNow == Calib_Anticogging)
+	{
+		mc->id_ref = 0.0f;
+		mc->iq_ref = mc->is_ref;
+		FOC_Current(foc, mc, foc->theta_e, foc->vel_e);
+	}
 }
 

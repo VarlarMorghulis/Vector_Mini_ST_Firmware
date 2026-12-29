@@ -4,6 +4,7 @@
 #include "data_type.h"
 #include "encoder.h"
 #include "foc_algorithm.h"
+#include "foc_calibration.h"
 #include "foc_mtpa_fw.h"
 #include "foc_errhandle.h"
 #include "foc_sweep.h"
@@ -140,15 +141,17 @@ static VL_Status_TypeDef VL_WriteParam(uint16_t param_id, float value)
 {
 	int32_t int_value;
 	if(value != value) return VL_STATUS_OUT_OF_RANGE;
+	if(MotorControl.ModeNow == Calib_Anticogging && param_id != VL_PARAM_MODE)
+		return VL_STATUS_BUSY;
 
 	switch(param_id)
 	{
 		case VL_PARAM_MODE:
 			if(!VL_ToInt(value, &int_value) || int_value < (int32_t)Motor_Disable || int_value >= (int32_t)MODE_NUM) return VL_STATUS_OUT_OF_RANGE;
 			if(int_value != Motor_Disable && int_value != Current_Mode && int_value != Speed_Mode && int_value != Position_Mode &&
-			   int_value != Calib_Motor_R_L_Flux && int_value != Calib_EncoderOffset && int_value != Set_ZeroPosition &&
-			   int_value != Default_Param && int_value != Save_Param && int_value != Clear_Error) return VL_STATUS_OUT_OF_RANGE;
-			if((int_value == Calib_EncoderOffset || int_value == Position_Mode || int_value == Set_ZeroPosition) &&
+			   int_value != Calib_Motor_R_L_Flux && int_value != Calib_EncoderOffset && int_value != Calib_Anticogging &&
+			   int_value != Set_ZeroPosition && int_value != Default_Param && int_value != Save_Param && int_value != Clear_Error) return VL_STATUS_OUT_OF_RANGE;
+			if((int_value == Calib_EncoderOffset || int_value == Calib_Anticogging || int_value == Position_Mode || int_value == Set_ZeroPosition) &&
 			   (MotorControl.isUseSensorless || Encoder_GetPrimary(&OnBoard_Encoder, &External_Encoder) == NULL))
 				return VL_STATUS_WRITE_DENIED;
 			if((int_value == Current_Mode || int_value == Speed_Mode) &&
@@ -241,15 +244,21 @@ static VL_Status_TypeDef VL_WriteParam(uint16_t param_id, float value)
 			if(!VL_ToInt(value,&int_value) || int_value < -32768 || int_value > 32768) return VL_STATUS_OUT_OF_RANGE;
 			if(param_id==VL_PARAM_ON_BOARD_ENCODER_OFFSET) OnBoard_Encoder.offset=int_value; else External_Encoder.offset=int_value; return VL_STATUS_OK;
 		case VL_PARAM_MOTOR_CONTROL_IS_USE_SENSORLESS: case VL_PARAM_MOTOR_CONTROL_IS_USE_CURRENT_DECOUPLING:
+		case VL_PARAM_MOTOR_CONTROL_IS_USE_ANTICOGGING:
 		case VL_PARAM_MOTOR_CONTROL_IS_USE_MTPA_FW: case VL_PARAM_MOTOR_CONTROL_IS_USE_SPEED_RAMP:
 			if(!VL_ToInt(value,&int_value) || (int_value!=0 && int_value!=1)) return VL_STATUS_OUT_OF_RANGE;
 			if(param_id==VL_PARAM_MOTOR_CONTROL_IS_USE_SENSORLESS)
 			{
-				if(VL_IsRunningMode() || MotorControl.ModeNow == Calib_EncoderOffset) return VL_STATUS_BUSY;
-				if(int_value != 0 && MotorControl.isUseMTPA_FW) return VL_STATUS_WRITE_DENIED;
+				if(VL_IsRunningMode() || MotorControl.ModeNow == Calib_EncoderOffset || MotorControl.ModeNow == Calib_Anticogging) return VL_STATUS_BUSY;
+				if(int_value != 0 && (MotorControl.isUseMTPA_FW || MotorControl.isUseAnticogging)) return VL_STATUS_WRITE_DENIED;
 				MotorControl.isUseSensorless=(int_value!=0);
 			}
 			else if(param_id==VL_PARAM_MOTOR_CONTROL_IS_USE_CURRENT_DECOUPLING) MotorControl.isUseCurrentDecoupling=(int_value!=0);
+			else if(param_id==VL_PARAM_MOTOR_CONTROL_IS_USE_ANTICOGGING)
+			{
+				if(int_value != 0 && MotorControl.isUseSensorless) return VL_STATUS_WRITE_DENIED;
+				MotorControl.isUseAnticogging=(int_value!=0);
+			}
 			else if(param_id==VL_PARAM_MOTOR_CONTROL_IS_USE_MTPA_FW)
 			{
 				/*toggling mid-run steps id_ref; the disable path resets the allocator*/
@@ -258,6 +267,7 @@ static VL_Status_TypeDef VL_WriteParam(uint16_t param_id, float value)
 				MotorControl.isUseMTPA_FW=(int_value!=0);
 			}
 			else MotorControl.isUseSpeedRamp=(int_value!=0); return VL_STATUS_OK;
+		case VL_PARAM_ANTICOGGING_VALID: return VL_STATUS_WRITE_DENIED;
 		case VL_PARAM_MOTOR_CONTROL_CALIB_CURRENT: if(value<1 || value>30) return VL_STATUS_OUT_OF_RANGE; MotorControl.calib_current=value; return VL_STATUS_OK;
 		case VL_PARAM_MOTOR_LIMIT_MAX_PHASE_RESISTANCE: if(value<200 || value>5000) return VL_STATUS_OUT_OF_RANGE; MotorLimit.max_phase_resistance=value*0.001f; return VL_STATUS_OK;
 		case VL_PARAM_MOTOR_LIMIT_MAX_PHASE_INDUCTANCE: if(value<1000 || value>10000) return VL_STATUS_OUT_OF_RANGE; MotorLimit.max_phase_inductance=value*0.000001f; return VL_STATUS_OK;
@@ -319,7 +329,7 @@ static VL_Status_TypeDef VL_WriteParam(uint16_t param_id, float value)
 		case VL_PARAM_MOTOR_CONTROL_IQ_KP: MotorControl.iq_Kp=value; return VL_STATUS_OK;
 		case VL_PARAM_MOTOR_CONTROL_IQ_KI: MotorControl.iq_Ki=value; return VL_STATUS_OK;
 		case VL_PARAM_MOTOR_CONTROL_CURRENT_BANDWIDTH:
-			if(value<10 || value>1000) return VL_STATUS_OUT_OF_RANGE;
+			if(value<10 || value>1500) return VL_STATUS_OUT_OF_RANGE;
 			if(value != MotorControl.current_bandwidth)
 			{
 				MotorControl.current_bandwidth=value;
@@ -437,6 +447,8 @@ static VL_Status_TypeDef VL_ReadParam(uint16_t param_id, float *value)
 		case VL_PARAM_CANMSG_BAUDRATE: *value=(float)CANMsg.baudrate; return VL_STATUS_OK;
 		case VL_PARAM_MOTOR_LIMIT_CAN_HB_TIMEOUT: *value=(float)MotorLimit.can_hb_timeout; return VL_STATUS_OK;
 		case VL_PARAM_MOTOR_CONTROL_IS_USE_CURRENT_DECOUPLING: *value=MotorControl.isUseCurrentDecoupling?1.0f:0.0f; return VL_STATUS_OK;
+		case VL_PARAM_MOTOR_CONTROL_IS_USE_ANTICOGGING: *value=MotorControl.isUseAnticogging?1.0f:0.0f; return VL_STATUS_OK;
+		case VL_PARAM_ANTICOGGING_VALID: *value=AntiCogging.valid?1.0f:0.0f; return VL_STATUS_OK;
 		case VL_PARAM_MOTOR_CONTROL_IS_USE_MTPA_FW: *value=MotorControl.isUseMTPA_FW?1.0f:0.0f; return VL_STATUS_OK;
 		case VL_PARAM_MOTOR_CONTROL_IQ_REF: *value=MotorControl.iq_ref; return VL_STATUS_OK;
 		case VL_PARAM_MOTOR_CONTROL_ID_KP: *value=MotorControl.id_Kp; return VL_STATUS_OK;

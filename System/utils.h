@@ -14,17 +14,11 @@
 #endif
 
 #define _PI 			3.1415926536f
-#define _PI_2 			1.5707963268f
-#define _PI_3 			1.0471975512f
 #define _2PI 			6.2831853072f
-#define _3PI_2 			4.7123889804f
 #define ONE_BY_2PI		0.1591549431f
 
-#define _SQRT_3			1.7320508076f
 #define ONE_BY_SQRT_3 	0.5773502692f
-#define TWO_BY_SQRT_3	1.1547005384f
 #define SQRT_3_BY_2		0.8660254038f
-#define ONE_BY_3		0.3333333333f
 #define TWO_BY_3		0.6666666667f
 
 #define CORDIC_RAD_TO_U32	683565275.5764316f

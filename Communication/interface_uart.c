@@ -108,6 +108,7 @@ static const UART_ParamDesc_TypeDef UART_ParamTable[] =
 	{UART_MAX_SPEED, "spd_max", "Turns/s", 1U, true, false},
 	{UART_MAX_TEMP, "t_max", "degC", 1U, true, false},
 	{UART_DQ_DECOUPLING, "dq_decouple", "", 0U, true, true},
+	{UART_ANTICOGGING, "anticogging", "", 0U, true, true},
 	{UART_MTPA_FW, "mtpa_fw", "", 0U, true, true},
 	{UART_ID_KP, "id_kp", "", 2U, true, false},
 	{UART_ID_KI, "id_ki", "", 2U, true, false},
@@ -174,6 +175,7 @@ static bool UART_VectorLinkParamId(UART_PARAM_ID id, uint16_t *param_id)
 		case UART_MAX_SPEED: *param_id = VL_PARAM_MOTOR_LIMIT_MAX_SPEED; break;
 		case UART_MAX_TEMP: *param_id = VL_PARAM_MOTOR_LIMIT_MAX_TEMP; break;
 		case UART_DQ_DECOUPLING: *param_id = VL_PARAM_MOTOR_CONTROL_IS_USE_CURRENT_DECOUPLING; break;
+		case UART_ANTICOGGING: *param_id = VL_PARAM_MOTOR_CONTROL_IS_USE_ANTICOGGING; break;
 		case UART_MTPA_FW: *param_id = VL_PARAM_MOTOR_CONTROL_IS_USE_MTPA_FW; break;
 		case UART_ID_KP: *param_id = VL_PARAM_MOTOR_CONTROL_ID_KP; break;
 		case UART_ID_KI: *param_id = VL_PARAM_MOTOR_CONTROL_ID_KI; break;

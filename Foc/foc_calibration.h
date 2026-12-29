@@ -6,10 +6,29 @@
 #include "foc_algorithm.h"
 #include "data_type.h"
 #include "encoder.h"
+#include "foc_pid.h"
 
 #define OFFSET_LUT_NUM   		128U
 
 #define SAMPLES_PER_PPAIR    	128U
+
+enum { COG_BITS = 10, COG_POINTS = 1U << COG_BITS };
+
+typedef enum
+{
+	COG_IDLE, COG_PREPARE, COG_RAMP, COG_SAMPLE, COG_UPDATE, COG_BRAKE,
+	COG_SAVING, COG_DONE, COG_ABORTED, COG_INVALID, COG_NO_MEMORY,
+	COG_TRACKING_ERROR, COG_SATURATED, COG_FLASH_ERROR
+}CogState;
+
+typedef struct
+{
+	bool valid;
+	CogState state;
+	const int16_t *map;    /* Flash, 4096 units/A */
+}AntiCogging_TypeDef;
+
+extern volatile AntiCogging_TypeDef AntiCogging;
 
 /*state of the VESC-style short pulse measurement, instantiated as a function-local
   static inside Task_Calib_R_L_Flux and shared with Calib_L_PulseStep by pointer*/
@@ -62,5 +81,13 @@ void Task_Calib_R_L_Flux(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, M
 void Task_Calib_Encoder(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, Encoder_TypeDef *Encoder);
 void Calib_Abort(void);
 void Calib_Encoder_Service(void);
+
+void AntiCogging_Init(Encoder_TypeDef *enc);
+void AntiCogging_CheckEncoder(Encoder_TypeDef *enc);
+void AntiCogging_Save(void);
+void AntiCogging_Stop(void);
+float AntiCogging_Current(const Encoder_TypeDef *enc, float velocity);
+void Task_Calib_AntiCogging(FOC_TypeDef *foc, MotorControl_TypeDef *mc,
+                            PID_TypeDef *pid, Encoder_TypeDef *enc);
 
 #endif

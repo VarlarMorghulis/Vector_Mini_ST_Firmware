@@ -4,6 +4,7 @@
 #include "foc_sweep.h"
 
 extern volatile ModeNow_TypeDef ModeLast;
+extern MotorLimit_TypeDef MotorLimit;
 
 #define POSITION_SETTLE_SPEED         (0.05f * _2PI) /* 0.05 mechanical Turns/s */
 #define POSITION_EXIT_WINDOW_FACTOR   4.0f
@@ -105,19 +106,30 @@ static void Position_UpdateReference(PositionLoopState *state,
 	* @brief  Current mode control task
 	* @param  *FOC: FOC struct pointer
 	* @param  *MotorControl: MotorControl struct pointer
+	* @param  *Encoder: primary encoder struct pointer
  **/
-void Task_Current_Mode(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl)
+void Task_Current_Mode(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, Encoder_TypeDef *Encoder)
 {
 	/*Measure a single current axis. The allocator would rotate or clip its
 	  reference, so bypass it only while the sweep owns the dq commands.*/
 	if(Sweep.active)
 		Sweep_CurrentStep(FOC, MotorControl);
-	else if(MotorControl->isUseMTPA_FW)
-		MTPA_FW_Update(FOC, MotorControl, MotorControl->current_output_limit, Current_Ts);
 	else
 	{
-		MotorControl->id_ref = 0.0f;
-		MotorControl->iq_ref = MotorControl->is_ref;
+		const float limit = fast_min(MotorControl->current_output_limit, MotorLimit.max_phase_current);
+		const float base_ref = MotorControl->is_ref;
+		const float cmd_ref = constrain(base_ref + AntiCogging_Current(Encoder, FOC->vel_m), -limit, limit);
+		if(MotorControl->isUseMTPA_FW)
+		{
+			MotorControl->is_ref = cmd_ref;
+			MTPA_FW_Update(FOC, MotorControl, MotorControl->current_output_limit, Current_Ts);
+			MotorControl->is_ref = base_ref;
+		}
+		else
+		{
+			MotorControl->id_ref = 0.0f;
+			MotorControl->iq_ref = cmd_ref;
+		}
 	}
 
 	FOC_Current(FOC, MotorControl, FOC->theta_e, FOC->vel_e);
@@ -137,8 +149,7 @@ void Task_Speed_Mode(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, PID_T
 {
 	static int speedloop_count;
 	const bool if_active = MotorControl->isUseSensorless && Sensorless.state == Sensorless_State_If;
-	(void)Encoder;
-	
+
 	if(++speedloop_count >= 2)
 	{
 		/*Start the speed ramp together with the I-F frame after alignment.*/
@@ -190,7 +201,8 @@ void Task_Speed_Mode(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, PID_T
 				Sweep_SpeedStep(FOC, MotorControl);
 			PID->ref_value  = MotorControl->speed_Shadow;
 
-			MotorControl->is_ref = Speed_PI_Ctrl(PID, MotorControl->current_output_limit);
+			float ff = AntiCogging_Current(Encoder, FOC->vel_m);
+			MotorControl->is_ref = Speed_PI_Ctrl(PID, MotorControl->current_output_limit, ff);
 			if(Sweep.active && fast_abs(PID->output) >= MotorControl->current_output_limit)
 				Sweep_MarkSaturated(SWEEP_SAT_CURRENT);
 		}
@@ -234,7 +246,6 @@ void Task_Position_Mode(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, PI
 {
 	static PositionLoopState state;
 	uint8_t phase;
-	(void)Encoder;
 
 	if(ModeLast != Position_Mode)
 		Position_Reset(&state, MotorControl, PID);
@@ -257,7 +268,8 @@ void Task_Position_Mode(FOC_TypeDef *FOC, MotorControl_TypeDef *MotorControl, PI
 		PID->Kp = MotorControl->speed_Kp;
 		PID->Ki = MotorControl->speed_Ki;
 		PID->fbk_value = FOC->vel_m;
-		MotorControl->is_ref = Speed_PI_Ctrl(PID, MotorControl->current_output_limit);
+		float ff = AntiCogging_Current(Encoder, FOC->vel_m);
+		MotorControl->is_ref = Speed_PI_Ctrl(PID, MotorControl->current_output_limit, ff);
 	}
 
 	if(MotorControl->isUseMTPA_FW)

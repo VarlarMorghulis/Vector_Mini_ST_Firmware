@@ -10,7 +10,8 @@ typedef struct
 	float node_id;
 	float can_baudrate;
 	/*Reserved slots preserve the v6 Flash layout; offsets are RAM-only now.*/
-	uint32_t reserved_current_offset[3];
+	uint32_t reserved_current_offset[2];
+	float is_use_anticogging;
 	
 	float motor_pole_pairs;
 	float motor_phase_resistance;

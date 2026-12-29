@@ -9,9 +9,10 @@
 	* @brief  Speed loop PI control 
     * @param  *PID: PID struct pointer
 	* @param  current_limit: current command limit (A)
-	* @retval signed current command (A)
+    * @param  feedforward: signed compensation current (A)
+    * @retval signed current command (A)
  **/
-float Speed_PI_Ctrl(PID_TypeDef *PID, float current_limit)
+float Speed_PI_Ctrl(PID_TypeDef *PID, float current_limit, float feedforward)
 {
 	PID->error = PID->ref_value - PID->fbk_value;
 	
@@ -20,7 +21,8 @@ float Speed_PI_Ctrl(PID_TypeDef *PID, float current_limit)
 	  only when the output is already saturated in the same direction as the
 	  speed error.*/
 	float integral_candidate = PID->error_sum + PID->error * PID->Ki * Speed_Ts;
-	float unsaturated_output = PID->Kp * PID->error + integral_candidate;
+	float proportional = PID->Kp * PID->error + feedforward;
+	float unsaturated_output = proportional + integral_candidate;
 	bool drives_high = (unsaturated_output > current_limit && PID->error > 0.0f);
 	bool drives_low  = (unsaturated_output < -current_limit && PID->error < 0.0f);
 
@@ -29,7 +31,7 @@ float Speed_PI_Ctrl(PID_TypeDef *PID, float current_limit)
 
 	/*A lower current limit also applies to the stored integral.*/
 	PID->error_sum = constrain(PID->error_sum, -current_limit, current_limit);
-	PID->output = constrain(PID->Kp * PID->error + PID->error_sum, -current_limit, current_limit);
+	PID->output = constrain(proportional + PID->error_sum, -current_limit, current_limit);
 	
 	return PID->output;
 }

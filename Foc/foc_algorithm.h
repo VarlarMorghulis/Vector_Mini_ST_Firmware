@@ -9,11 +9,9 @@ typedef struct
 {
 	float Vbus,Vbus_filt;
 	float Ibus,Ibus_filt;
-	float Valpha,Vbeta;
 	float Vd,Vq;
 	float Ia,Ib,Ic;
 	float Ialpha,Ibeta;
-	float Ialpha_filt,Ibeta_filt;
 	float theta_e,theta_m;
 	float vel_e,vel_m;
 	float Id,Iq,Id_filt,Iq_filt;
@@ -26,7 +24,6 @@ typedef struct
 	float duty;
 	/*duty cycle of abc*/
 	float dtc_a,dtc_b,dtc_c;
-	int32_t sector;
 	/*temprature of power board*/
 	float temp;
 }FOC_TypeDef;

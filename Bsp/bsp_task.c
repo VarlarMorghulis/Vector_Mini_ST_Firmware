@@ -41,6 +41,7 @@ void Task_RGB_ModeSetting(void)
 		break;
 
 		case Calib_EncoderOffset:
+		case Calib_Anticogging:
 			Set_RGB_BreathingColor(PURPLE);
 		break;
 
@@ -127,7 +128,10 @@ void Task_Flash_SaveParam(void)
 	}
 	if(MotorControl.ModeNow == Save_Param)
 	{
-		flash_write_param();
+		if(AntiCogging.state == COG_SAVING)
+			AntiCogging_Save();
+		else
+			flash_write_param();
 		Set_ModeNow(Motor_Disable);
 	}
 	taskEXIT_CRITICAL();

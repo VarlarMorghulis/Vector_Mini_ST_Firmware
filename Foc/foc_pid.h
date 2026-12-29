@@ -13,7 +13,7 @@ typedef struct
 	float output;
 }PID_TypeDef;
 
-float Speed_PI_Ctrl(PID_TypeDef *PID, float current_limit);
+float Speed_PI_Ctrl(PID_TypeDef *PID, float current_limit, float feedforward);
 void Clear_PID_Param(PID_TypeDef *PID);
 
 #endif

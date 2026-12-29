@@ -34,12 +34,14 @@ void MotorControl_Init(void)
 	
 	MotorControl.posTrajUpdated = true;
 	Encoder_SyncPosErrorWindow(&MotorControl, &OnBoard_Encoder, &External_Encoder);
+	AntiCogging_Init(Encoder_GetPrimary(&OnBoard_Encoder, &External_Encoder));
 }
 
 static void FOC_ControlStep(void)
 {
 	Encoder_TypeDef *primary_enc = Encoder_GetPrimary(&OnBoard_Encoder, &External_Encoder);
 
+	AntiCogging_CheckEncoder(primary_enc);
 	Vbus_Update(&FOC, &MotorControl);
 	
 	Current_Cal(&FOC, &MotorControl);
@@ -68,7 +70,7 @@ static void FOC_ControlStep(void)
 	switch(MotorControl.ModeNow)
 	{
 		case Current_Mode:
-			Task_Current_Mode(&FOC, &MotorControl);
+			Task_Current_Mode(&FOC, &MotorControl, primary_enc);
 		break;
 		
 		case Speed_Mode:
@@ -94,6 +96,10 @@ static void FOC_ControlStep(void)
 			}
 		break;
 		
+		case Calib_Anticogging:
+			Task_Calib_AntiCogging(&FOC, &MotorControl, &PID_Speed, primary_enc);
+		break;
+
 		case Set_ZeroPosition:
 			if(!MotorControl.isUseSensorless && primary_enc != NULL && primary_enc->count_in_cpr_prev >= 0)
 			{
@@ -111,7 +117,11 @@ static void FOC_ControlStep(void)
 
 void FOC20kHzIRQHandler(void)
 {
-	const bool was_running = ModeUsesPWM(ModeLast);
+	static bool pwm_requested;
+	if(ModeLast == Calib_Anticogging && MotorControl.ModeNow != Calib_Anticogging)
+		Set_ModeNow(Motor_Disable);
+	if(AntiCogging.state == COG_SAVING && MotorControl.ModeNow != Save_Param)
+		AntiCogging_Stop();
 	FOC_ControlStep();
 
 	/* Include faults raised inside a control/calibration step, even on entry. */
@@ -124,15 +134,20 @@ void FOC20kHzIRQHandler(void)
 		Set_ModeNow(Motor_Disable);
 	}
 
-	if(trip || (was_running && !ModeUsesPWM(MotorControl.ModeNow)))
+	/* Keep the phase outputs gated until the calibration task has provided RAM. */
+	const bool driving = ModeUsesPWM(MotorControl.ModeNow);
+	const bool run = driving && !(MotorControl.ModeNow == Calib_Anticogging && AntiCogging.state == COG_PREPARE);
+	if(trip || (ModeUsesPWM(ModeLast) && !driving))
 	{
 		Stop_PWM_Generate();
 		PWM_TurnOnHighSides(); /* Preload the idle sampling window with outputs gated. */
 		Sweep_Abort(SWEEP_DONE_FAULT);
+		AntiCogging_Stop();
 		Clear_RunningData();
 	}
-	else if(!was_running && ModeUsesPWM(MotorControl.ModeNow))
+	else if(!pwm_requested && run)
 		Start_PWM_Generate();
+	pwm_requested = run;
 
 	/* Keep the non-driving mode until the Flash task has finished. */
 	if((MotorControl.ModeNow == Save_Param || MotorControl.ModeNow == Default_Param) &&

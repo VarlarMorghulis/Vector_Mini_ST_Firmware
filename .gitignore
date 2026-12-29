@@ -22,6 +22,9 @@
 /MDK-ARM/*.log
 /MDK-ARM/EventRecorderStub.scvd
 
+# Local Keil debugger settings
+/MDK-ARM/Vector_Mini_ST.uvoptx
+
 #Keil Project screen layout file
 *.uvguix.*
 *.uvgui.* 

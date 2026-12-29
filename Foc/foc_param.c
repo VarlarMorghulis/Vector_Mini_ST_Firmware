@@ -38,6 +38,7 @@ void Param_Return_Default(void)
 	MotorControl.current_bandwidth		= 100.0f;
 	MotorControl.isUseSensorless		= false;
 	MotorControl.isUseCurrentDecoupling = false;
+	MotorControl.isUseAnticogging		= false;
 	MotorControl.isUseMTPA_FW			= false;
 	MotorControl.isUseSpeedRamp			= true;
 	MotorControl.iq_ref					= 0.0f;
@@ -120,7 +121,7 @@ void Param_Upload(void)
 	InterfaceParam.can_baudrate		  = (float)CANMsg.baudrate;
 	InterfaceParam.reserved_current_offset[0] = 0U;
 	InterfaceParam.reserved_current_offset[1] = 0U;
-	InterfaceParam.reserved_current_offset[2] = 0U;
+	InterfaceParam.is_use_anticogging	  = MotorControl.isUseAnticogging ? 1.0f : 0.0f;
 	
 	InterfaceParam.motor_pole_pairs 	  = (float)MotorControl.motor_pole_pairs;
 	InterfaceParam.motor_phase_resistance = MotorControl.motor_phase_resistance;
@@ -249,10 +250,12 @@ void Param_Download(void)
 		MotorControl.current_bandwidth		= InterfaceParam.current_bandwidth;
 		MotorControl.isUseSensorless		= InterfaceParam.is_use_sensorless != 0.0f;
 		MotorControl.isUseCurrentDecoupling = InterfaceParam.is_use_current_decoupling != 0.0f;
+		MotorControl.isUseAnticogging		= InterfaceParam.is_use_anticogging != 0.0f;
 		MotorControl.isUseMTPA_FW			= InterfaceParam.is_use_mtpa_fw != 0.0f;
-		if(MotorControl.isUseSensorless && MotorControl.isUseMTPA_FW)
+		if(MotorControl.isUseSensorless)
 		{
 			MotorControl.isUseMTPA_FW = false;
+			MotorControl.isUseAnticogging = false;
 		}
 		MotorControl.isUseSpeedRamp			= InterfaceParam.is_use_speed_ramp != 0.0f;
 		MotorControl.iq_ref					= InterfaceParam.current_ref;
